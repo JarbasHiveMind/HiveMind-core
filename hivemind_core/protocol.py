@@ -2631,7 +2631,11 @@ class HiveMindListenerProtocol:
         payload = message.payload
         if "session" in payload:
             try:
-                client.sess = Session.deserialize(payload["session"])
+                carrier = payload["session"]
+                if isinstance(carrier, dict) and not carrier.get("session_id"):
+                    # a HELLO that names no id keeps the connection's own id
+                    carrier = {**carrier, "session_id": client.sess.session_id}
+                client.sess = Session.deserialize(carrier)
             except MalformedSession as e:
                 LOG.warning(f"malformed HELLO session from {client.peer}: {e}")
                 self._send_denied(
