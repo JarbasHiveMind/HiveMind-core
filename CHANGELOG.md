@@ -1,5 +1,17 @@
 # Changelog
 
+## [5.3.17a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.17a1) (2026-12-07)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.16a1...5.3.17a1)
+
+**Closed issues:**
+
+- HELLO with no session\_id: the connection id depends on a Session.deserialize defect \(default session after ovos-bus-client \#446\) [\#421](https://github.com/JarbasHiveMind/HiveMind-core/issues/421)
+
+**Merged pull requests:**
+
+- fix: a HELLO session with no session\_id keeps the connection's session id [\#422](https://github.com/JarbasHiveMind/HiveMind-core/pull/422) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [5.3.16a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.16a1) (2026-11-27)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.15a3...5.3.16a1)
@@ -338,7 +350,6 @@
 **Merged pull requests:**
 
 - fix: contain handler exceptions in handle\_message so a satellite gets a close frame [\#321](https://github.com/JarbasHiveMind/HiveMind-core/pull/321) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
-- fix: derive the Noise PSK off the IOLoop, early, and persist it per client [\#318](https://github.com/JarbasHiveMind/HiveMind-core/pull/318) ([goldyfruit](https://github.com/goldyfruit))
 
 ## [5.1.1a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.1.1a2) (2026-09-10)
 
@@ -351,10 +362,6 @@
 ## [5.1.1a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.1.1a1) (2026-09-10)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.1.0a2...5.1.1a1)
-
-**Merged pull requests:**
-
-- fix: persist the INTERCOM origin pin in the client database [\#317](https://github.com/JarbasHiveMind/HiveMind-core/pull/317) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [5.1.0a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.1.0a2) (2026-09-04)
 
