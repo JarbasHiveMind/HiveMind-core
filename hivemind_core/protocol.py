@@ -2632,9 +2632,12 @@ class HiveMindListenerProtocol:
         if "session" in payload:
             try:
                 carrier = payload["session"]
-                if isinstance(carrier, dict) and not carrier.get("session_id"):
-                    # a HELLO that names no id keeps the connection's own id
-                    carrier = {**carrier, "session_id": client.sess.session_id}
+                if isinstance(carrier, dict):
+                    declared = carrier.get("session_id")
+                    if not (isinstance(declared, str) and declared):
+                        # a HELLO that names no id keeps the connection's own id
+                        carrier = {**carrier,
+                                   "session_id": client.sess.session_id}
                 client.sess = Session.deserialize(carrier)
             except MalformedSession as e:
                 LOG.warning(f"malformed HELLO session from {client.peer}: {e}")

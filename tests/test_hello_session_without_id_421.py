@@ -25,8 +25,10 @@ def deserialize_mode(request, monkeypatch):
 
         def deserialize(carrier):
             sess = real(carrier)
-            if isinstance(carrier, dict) and not carrier.get("session_id"):
-                sess.session_id = "default"
+            if isinstance(carrier, dict):
+                declared = carrier.get("session_id")
+                if not (isinstance(declared, str) and declared):
+                    sess.session_id = "default"
             return sess
 
         fake = MagicMock(wraps=Session)
@@ -105,8 +107,9 @@ def test_two_connections_of_one_identity_get_two_layer1_ids(deserialize_mode):
             != _inject_session_id(protocol, second))
 
 
-@pytest.mark.parametrize("empty_id", [None, ""])
-def test_empty_id_is_as_absent_key(deserialize_mode, empty_id):
+@pytest.mark.parametrize("empty_id", [None, "", 0, False, [], 5, True, 3.5,
+                                      ["default"], {"id": "default"}])
+def test_id_that_is_no_name_is_as_absent_key(deserialize_mode, empty_id):
     protocol = _make_protocol()
     client = _make_client(protocol)
 
