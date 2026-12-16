@@ -1,6 +1,7 @@
 # hivemind-core
 # Copyright (C) 2026 Casimiro Ferreira
 # SPDX-License-Identifier: Apache-2.0
+import ipaddress
 import os
 from typing import Optional
 
@@ -108,6 +109,50 @@ def print_config():
 @hmcore_cmds.command(help="Start listening for HiveMind connections.", name="listen")
 def listen():
     HiveMindService().run()
+
+
+@hmcore_cmds.command(
+    help="Save the local bind address for enabled HTTP and WebSocket listeners. "
+         "Restart the hub to apply it.",
+    name="set-bind-host",
+)
+@click.argument("host")
+def set_bind_host(host):
+    """Change listener addresses without changing ports or enabling transports."""
+    try:
+        host = str(ipaddress.ip_address(host))
+    except ValueError as e:
+        raise click.BadParameter(
+            "use a local IPv4 or IPv6 address, such as 10.2.0.1 or ::1; "
+            "subnets, URLs, and port numbers are not bind addresses",
+            param_hint="HOST",
+        ) from e
+
+    cfg = get_server_config()
+    protocols = cfg["network_protocol"]
+    listeners = [name for name in ("hivemind-websocket-plugin",
+                                   "hivemind-http-plugin")
+                 if name in protocols]
+    if not listeners:
+        raise click.ClickException(
+            "No HTTP or WebSocket listener is enabled in network_protocol. "
+            "Enable a transport in server.json first.")
+    for name in listeners:
+        if not isinstance(protocols[name], dict):
+            raise click.ClickException(
+                f"network_protocol.{name} must be a JSON object; "
+                "fix server.json before changing its bind address.")
+
+    cfg["network_protocol"] = {
+        name: {**settings, "host": host} if name in listeners else settings
+        for name, settings in protocols.items()
+    }
+    try:
+        cfg.store()
+    except OSError as e:
+        raise click.ClickException(f"Could not save {cfg.path}: {e}") from e
+    click.echo(f"Saved bind address {host} for {', '.join(listeners)} "
+               f"in {cfg.path}. Restart the hub to apply it.")
 
 
 @hmcore_cmds.command(

@@ -1,7 +1,7 @@
 # Configuration reference
 <!-- agent-hint
 covers: every key of server.json, its default and its effect
-source: hivemind_core/config.py:_DEFAULT, hivemind_core/config.py:_default_database, hivemind_core/config.py:get_server_config
+source: hivemind_core/config.py:_DEFAULT, hivemind_core/config.py:_default_database, hivemind_core/config.py:get_server_config, hivemind_core/scripts.py:set_bind_host
 generated: no
 verify: python3 -c "import re,sys; from hivemind_core.config import _DEFAULT; doc=open('docs/configuration.md').read().split('\n### Top-level keys\n')[1].split('\n### Handshake')[0]; keys=set(re.findall(r'^\| \`([a-z_]+)\`', doc, re.M)); want=set(_DEFAULT)|{'database'}; sys.exit(0 if keys==want else 1)"
 see: security.md
@@ -89,6 +89,43 @@ The hub counts failed handshakes for each access key and for each source IP. Whe
 | `hivemind-http-plugin` | `0.0.0.0` | `5679` | `false` | `~/.local/share/hivemind` | `hivemind` |
 
 `hivemind-http-plugin` needs the `hivemind-http-protocol` package. When a transport in the block is not installed, the log names the package to install, and the other transports start. When no transport starts, the hub stops.
+
+#### Bind to a private address
+
+To bind the enabled WebSocket and HTTP listeners to a local address, run as the
+user that runs the hub:
+
+```bash
+hivemind-core set-bind-host 10.2.0.1
+```
+
+The command saves `network_protocol.<transport>.host` in `server.json`. It keeps
+ports, TLS settings, the agent connection, and custom transport settings. It
+updates only enabled HTTP and WebSocket transports; it does not enable a missing
+transport. Restart the hub to apply the change.
+
+Use an address assigned to the host, such as `10.2.0.1`, rather than the subnet
+`10.2.0.0/16`. IPv6 literals such as `::1` are also accepted. Binding selects the
+local listening address; it does not restrict client source addresses to a subnet.
+If the address is unavailable when the hub starts, that listener cannot bind.
+
+To use different addresses for HTTP and WebSocket, edit each transport's `host`
+in `server.json`. Set `0.0.0.0` explicitly to listen on every IPv4 interface again.
+
+For a running, host-networked Podman container named `hivemind_listener`:
+
+```bash
+podman exec hivemind_listener hivemind-core set-bind-host 10.2.0.1
+podman restart hivemind_listener
+ss -ltn | grep -E ':(5678|5679)\b'
+```
+
+The listening addresses should be `10.2.0.1`, rather than `0.0.0.0`. A container
+with its own network namespace must use an address available inside that namespace.
+Health checks that connect to `127.0.0.1` must use the new listening address too.
+Mount the hub user's `$XDG_CONFIG_HOME/hivemind-core` directory (by default,
+`~/.config/hivemind-core`) on persistent storage so the setting survives container
+recreation. Mounting only `~/.config/hivemind` does not persist `server.json`.
 
 ### Database
 

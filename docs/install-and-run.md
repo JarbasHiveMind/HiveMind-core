@@ -58,6 +58,14 @@ hivemind_websocket_protocol:start_listener - INFO - ws listener started
 
 6. To stop the hub, press Ctrl+C. The log shows `hivemind-core is shutting down...`.
 
+## Choose the listening address
+
+Before starting the hub, use `hivemind-core set-bind-host 10.2.0.1` to bind its
+enabled HTTP and WebSocket listeners to a private address assigned to this
+machine. For an existing hub, restart it after changing the setting. See
+[Bind to a private address](configuration.md#bind-to-a-private-address) for
+container instructions and per-transport settings.
+
 ## Optional packages
 
 | Extra or package | What it adds |
