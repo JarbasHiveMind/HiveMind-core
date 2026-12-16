@@ -64,13 +64,17 @@ _LOOPBACK = {"127.0.0.1", "::1", "localhost", "localhost.localdomain"}
 _WILDCARD = {"", "0.0.0.0", "::", "*"}
 
 
-def _is_this_machine(host: str) -> bool:
-    """Whether ``host`` names the machine this node runs on."""
-    host = str(host).strip().lower().strip("[]")
+def _host_name(host: str) -> str:
+    host = str(host).strip().lower()
     for scheme in ("ws://", "wss://", "http://", "https://"):
         if host.startswith(scheme):
             host = host[len(scheme):]
-    host = host.rstrip("/")
+    return host.rstrip("/").strip("[]")
+
+
+def _is_this_machine(host: str) -> bool:
+    """Whether ``host`` names the machine this node runs on."""
+    host = _host_name(host)
     if host in _LOOPBACK or host in _WILDCARD:
         return True
     if host == socket.gethostname().lower():
@@ -79,6 +83,20 @@ def _is_this_machine(host: str) -> bool:
         return ipaddress.ip_address(socket.gethostbyname(host)).is_loopback
     except (socket.gaierror, ValueError, UnicodeError):
         return False
+
+
+def _host_addresses(host: str) -> set:
+    """Resolve an endpoint for comparison with a specific-interface listener."""
+    host = _host_name(host)
+    try:
+        return {ipaddress.ip_address(host)}
+    except ValueError:
+        pass
+    try:
+        return {ipaddress.ip_address(address[4][0])
+                for address in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)}
+    except (socket.gaierror, ValueError, UnicodeError):
+        return set()
 
 
 def own_listener_for(host: str, port: int, network_protocol: Mapping) -> Optional[str]:
@@ -95,15 +113,17 @@ def own_listener_for(host: str, port: int, network_protocol: Mapping) -> Optiona
     so ``127.0.0.1`` reaches it just as ``0.0.0.0`` would: the comparison is
     "same machine and same port", not "same host string".
     """
-    if not _is_this_machine(host):
-        return None
+    local_host = _is_this_machine(host)
     for name, conf in network_protocol.items():
         if not isinstance(conf, Mapping) or conf.get("port") is None:
             continue
         if int(conf["port"]) != int(port):
             continue
         listener_host = str(conf.get("host", "")).strip().lower()
-        if listener_host in _WILDCARD or _is_this_machine(listener_host):
+        if local_host and (listener_host in _WILDCARD or _is_this_machine(listener_host)):
+            return name
+        if listener_host not in _WILDCARD and (
+                _host_addresses(host) & _host_addresses(listener_host)):
             return name
     return None
 

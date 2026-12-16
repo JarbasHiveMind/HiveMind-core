@@ -41,8 +41,7 @@ def test_updates_both_listeners_and_preserves_other_settings(server_file):
         "operator_setting": {"value": "kept"},
     }
     server_file.write_text(json.dumps(original))
-    # The loader fills in defaults; compare against the effective configuration.
-    expected_config = json.loads(json.dumps(get_server_config()))
+    expected_config = json.loads(json.dumps(original))
 
     result = invoke()
 
@@ -129,6 +128,70 @@ def test_invalid_json_is_preserved(server_file):
     assert server_file.read_text() == original
 
 
+@pytest.mark.parametrize("body", [{}, {"network_protocol": None},
+                                  {"network_protocol": []},
+                                  {"network_protocol": "0.0.0.0"}])
+def test_missing_or_malformed_transport_map_is_preserved(server_file, body):
+    original = json.dumps(body)
+    server_file.write_text(original)
+
+    result = invoke()
+
+    assert result.exit_code != 0
+    assert "network_protocol must be a JSON object" in result.output
+    assert server_file.read_text() == original
+
+
+def test_first_run_never_saves_wildcard_defaults(server_file, monkeypatch):
+    store = JsonStorageXDG.store
+
+    def save_then_interrupt(db, *args, **kwargs):
+        store(db, *args, **kwargs)
+        raise OSError("interrupted after first save")
+
+    monkeypatch.setattr(JsonStorageXDG, "store", save_then_interrupt)
+    result = invoke()
+
+    assert result.exit_code != 0
+    protocols = json.loads(server_file.read_text())["network_protocol"]
+    assert protocols
+    assert all(settings["host"] == "10.2.0.1" for settings in protocols.values())
+
+
+def test_first_run_save_failure_leaves_no_config(server_file, monkeypatch):
+    def deny_write(*args, **kwargs):
+        raise PermissionError("read-only config directory")
+
+    monkeypatch.setattr(JsonStorageXDG, "store", deny_write)
+    result = invoke()
+
+    assert result.exit_code != 0
+    assert "Could not save" in result.output
+    assert str(server_file) in result.output
+    assert not server_file.exists()
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_concurrent_edit_is_preserved(server_file, monkeypatch, existing):
+    if existing:
+        server_file.write_text(json.dumps({"network_protocol": {
+            "hivemind-websocket-plugin": {"host": "0.0.0.0"}}}))
+    edited = json.dumps({"network_protocol": {
+        "hivemind-websocket-plugin": {"host": "127.0.0.1", "ssl": True}}})
+    init_storage = JsonStorageXDG.__init__
+
+    def read_then_edit(db, *args, **kwargs):
+        init_storage(db, *args, **kwargs)
+        server_file.write_text(edited)
+
+    monkeypatch.setattr(JsonStorageXDG, "__init__", read_then_edit)
+    result = invoke()
+
+    assert result.exit_code != 0
+    assert "changed while editing" in result.output
+    assert server_file.read_text() == edited
+
+
 def test_write_failure_reports_path_and_preserves_config(server_file, monkeypatch):
     original = json.dumps({"network_protocol": {"hivemind-websocket-plugin": {}}})
     server_file.write_text(original)
@@ -136,7 +199,7 @@ def test_write_failure_reports_path_and_preserves_config(server_file, monkeypatc
     def deny_write(*args, **kwargs):
         raise PermissionError("read-only config directory")
 
-    monkeypatch.setattr(JsonStorageXDG, "_atomic_write", deny_write)
+    monkeypatch.setattr(JsonStorageXDG, "store", deny_write)
     result = invoke()
 
     assert result.exit_code != 0

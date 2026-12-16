@@ -104,6 +104,13 @@ ports, TLS settings, the agent connection, and custom transport settings. It
 updates only enabled HTTP and WebSocket transports; it does not enable a missing
 transport. Restart the hub to apply the change.
 
+On first use, the command creates the configuration with the requested address
+in one save. An existing file must contain a `network_protocol` object; missing
+or malformed transport settings produce an error without changing the file.
+Other saved values are preserved without filling in runtime defaults. The command
+rejects changes detected between reading and saving the file. Finish manual edits
+before running it: external editors do not share a lock with the command.
+
 Use an address assigned to the host, such as `10.2.0.1`, rather than the subnet
 `10.2.0.0/16`. IPv6 literals such as `::1` are also accepted. Binding selects the
 local listening address; it does not restrict client source addresses to a subnet.

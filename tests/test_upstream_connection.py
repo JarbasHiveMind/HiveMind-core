@@ -298,6 +298,37 @@ class TestUpstreamIsNotThisNode(unittest.TestCase):
         client.assert_called_once()
 
 
+    def test_hostname_resolving_to_private_listener_is_refused(self):
+        for address, family in (("10.2.0.1", socket.AF_INET),
+                                ("fd00::1", socket.AF_INET6)):
+            with self.subTest(address=address), \
+                    patch.object(self, "LISTENERS", {"hivemind-websocket-plugin": {
+                        "host": address, "port": 5678}}), \
+                    patch("socket.gethostname", return_value="my-hub"), \
+                    patch("socket.getaddrinfo", return_value=[
+                        (family, socket.SOCK_STREAM, 6, "", (address, 0))]):
+                result, client, hm_protocol = self._connect("my-hub", 5678)
+                self.assertIsNone(result)
+                client.assert_not_called()
+                hm_protocol.bind_upstream.assert_not_called()
+
+    def test_private_literal_matching_listener_is_refused(self):
+        with patch.object(self, "LISTENERS", {"hivemind-websocket-plugin": {
+                "host": "10.2.0.1", "port": 5678}}):
+            result, client, _ = self._connect("10.2.0.1", 5678)
+        self.assertIsNone(result)
+        client.assert_not_called()
+
+    def test_different_private_address_or_port_is_allowed(self):
+        with patch.object(self, "LISTENERS", {"hivemind-websocket-plugin": {
+                "host": "10.2.0.1", "port": 5678}}):
+            for host, port in (("10.2.0.2", 5678), ("10.2.0.1", 5999)):
+                with self.subTest(host=host, port=port):
+                    result, client, _ = self._connect(host, port)
+                    self.assertIsNotNone(result)
+                    client.assert_called_once()
+
+
 class TestAgainstTheRealClient(unittest.TestCase):
     """Every other test in this file mocks ``HiveMessageBusClient``, so a
     config block of the wrong SHAPE never reached the code that reads it. One

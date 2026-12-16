@@ -15,7 +15,7 @@ from hivemind_plugin_manager.database import Client
 
 from hivemind_core.database import ClientDatabase
 from hivemind_core.service import HiveMindService
-from hivemind_core.config import get_server_config
+from hivemind_core.config import edit_server_config, get_server_config
 
 
 def parse_client_metadata(metadata):
@@ -128,29 +128,29 @@ def set_bind_host(host):
             param_hint="HOST",
         ) from e
 
-    cfg = get_server_config()
-    protocols = cfg["network_protocol"]
-    listeners = [name for name in ("hivemind-websocket-plugin",
-                                   "hivemind-http-plugin")
-                 if name in protocols]
-    if not listeners:
-        raise click.ClickException(
-            "No HTTP or WebSocket listener is enabled in network_protocol. "
-            "Enable a transport in server.json first.")
-    for name in listeners:
-        if not isinstance(protocols[name], dict):
+    with edit_server_config() as cfg:
+        protocols = cfg.get("network_protocol")
+        if not isinstance(protocols, dict):
             raise click.ClickException(
-                f"network_protocol.{name} must be a JSON object; "
+                "network_protocol must be a JSON object; "
                 "fix server.json before changing its bind address.")
+        listeners = [name for name in ("hivemind-websocket-plugin",
+                                       "hivemind-http-plugin")
+                     if name in protocols]
+        if not listeners:
+            raise click.ClickException(
+                "No HTTP or WebSocket listener is enabled in network_protocol. "
+                "Enable a transport in server.json first.")
+        for name in listeners:
+            if not isinstance(protocols[name], dict):
+                raise click.ClickException(
+                    f"network_protocol.{name} must be a JSON object; "
+                    "fix server.json before changing its bind address.")
 
-    cfg["network_protocol"] = {
-        name: {**settings, "host": host} if name in listeners else settings
-        for name, settings in protocols.items()
-    }
-    try:
-        cfg.store()
-    except OSError as e:
-        raise click.ClickException(f"Could not save {cfg.path}: {e}") from e
+        cfg["network_protocol"] = {
+            name: {**settings, "host": host} if name in listeners else settings
+            for name, settings in protocols.items()
+        }
     click.echo(f"Saved bind address {host} for {', '.join(listeners)} "
                f"in {cfg.path}. Restart the hub to apply it.")
 
