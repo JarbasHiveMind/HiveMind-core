@@ -124,6 +124,9 @@ def set_bind_host(host, force):
     """Change listener addresses without changing ports or enabling transports."""
     try:
         address = ipaddress.ip_address(host)
+        # listeners open IPv6 sockets with IPV6_V6ONLY, which cannot bind ::ffff:a.b.c.d
+        if address.version == 6 and address.ipv4_mapped:
+            address = address.ipv4_mapped
         host = str(address)
     except ValueError as e:
         raise click.BadParameter(
@@ -136,7 +139,13 @@ def set_bind_host(host, force):
         family = socket.AF_INET if address.version == 4 else socket.AF_INET6
         try:
             with socket.socket(family, socket.SOCK_STREAM) as probe:
-                probe.bind((host, 0))
+                endpoint = (host, 0)
+                if getattr(address, "scope_id", None):
+                    # a (host, port) pair drops the zone of fe80::1%eth0
+                    endpoint = socket.getaddrinfo(
+                        host, 0, family, socket.SOCK_STREAM, 0,
+                        socket.AI_NUMERICHOST)[0][4]
+                probe.bind(endpoint)
         except OSError as e:
             raise click.ClickException(
                 f"Cannot bind to {host} in this network namespace: {e}. "

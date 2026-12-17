@@ -68,6 +68,40 @@ def test_unavailable_address_does_not_change_config(server_file, monkeypatch, ex
         assert not server_file.exists()
 
 
+def test_ipv4_mapped_address_is_saved_as_ipv4(server_file):
+    """Listeners open IPv6 sockets with IPV6_V6ONLY, which cannot bind a mapped address."""
+    result = invoke("::ffff:127.0.0.1")
+
+    assert result.exit_code == 0, result.output
+    protocols = json.loads(server_file.read_text())["network_protocol"]
+    assert protocols
+    assert all(settings["host"] == "127.0.0.1" for settings in protocols.values())
+
+
+def test_link_local_probe_keeps_the_scope(server_file, monkeypatch):
+    """A (host, port) pair binds with scope 0, which Linux refuses for fe80::/10."""
+    resolved = ("fe80::1", 0, 0, 7)
+    endpoints = []
+
+    class Probe:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def bind(self, endpoint):
+            endpoints.append(endpoint)
+
+    monkeypatch.setattr(socket, "socket", lambda family, kind: Probe())
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *args, **kwargs: [
+        (socket.AF_INET6, socket.SOCK_STREAM, 6, "", resolved)])
+    result = invoke("fe80::1%eth0")
+
+    assert result.exit_code == 0, result.output
+    assert endpoints == [resolved]
+
+
 def test_force_skips_probe_and_saves_future_address(server_file, monkeypatch):
     def unexpected_probe(*args, **kwargs):
         raise AssertionError("--force must not open a probe socket")
