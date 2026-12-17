@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 import ipaddress
 import os
+import socket
 from typing import Optional
 
 import click
@@ -117,16 +118,30 @@ def listen():
     name="set-bind-host",
 )
 @click.argument("host")
-def set_bind_host(host):
+@click.option("--force", is_flag=True,
+              help="Skip the local bind check for an address available only later or in another network namespace.")
+def set_bind_host(host, force):
     """Change listener addresses without changing ports or enabling transports."""
     try:
-        host = str(ipaddress.ip_address(host))
+        address = ipaddress.ip_address(host)
+        host = str(address)
     except ValueError as e:
         raise click.BadParameter(
             "use a local IPv4 or IPv6 address, such as 10.2.0.1 or ::1; "
             "subnets, URLs, and port numbers are not bind addresses",
             param_hint="HOST",
         ) from e
+
+    if not force:
+        family = socket.AF_INET if address.version == 4 else socket.AF_INET6
+        try:
+            with socket.socket(family, socket.SOCK_STREAM) as probe:
+                probe.bind((host, 0))
+        except OSError as e:
+            raise click.ClickException(
+                f"Cannot bind to {host} in this network namespace: {e}. "
+                "Choose an available local address, or use --force to configure "
+                "an address for later use. No configuration was saved.") from e
 
     with edit_server_config() as cfg:
         protocols = cfg.get("network_protocol")

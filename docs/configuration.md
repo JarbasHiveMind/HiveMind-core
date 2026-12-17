@@ -105,16 +105,25 @@ updates only enabled HTTP and WebSocket transports; it does not enable a missing
 transport. Restart the hub to apply the change.
 
 On first use, the command creates the configuration with the requested address
-in one save. An existing file must contain a `network_protocol` object; missing
-or malformed transport settings produce an error without changing the file.
-Other saved values are preserved without filling in runtime defaults. The command
+in one save. If an existing file omits `network_protocol`, the command uses the
+same installed-transport defaults as the hub. An explicit empty object keeps all
+transports disabled; a present but malformed value produces an error without
+changing the file. Other saved values are preserved without filling in runtime
+defaults. Saving rewrites JSON formatting and removes comments; the command warns
+on stderr when comments are present. Edit the file manually to keep them. The command
 rejects changes detected between reading and saving the file. Finish manual edits
 before running it: external editors do not share a lock with the command.
 
 Use an address assigned to the host, such as `10.2.0.1`, rather than the subnet
 `10.2.0.0/16`. IPv6 literals such as `::1` are also accepted. Binding selects the
 local listening address; it does not restrict client source addresses to a subnet.
-If the address is unavailable when the hub starts, that listener cannot bind.
+Before saving, the command tries a TCP bind to that address on an ephemeral port
+in its current network namespace. A failed check leaves the configuration untouched.
+For an interface that will come up later, or a different target namespace, use
+`hivemind-core set-bind-host --force 10.2.0.1` to skip this check. Address syntax and
+configuration validation still apply. The check does not reserve the listener
+ports or guarantee address availability at startup: if the address is unavailable
+when the hub starts, that listener cannot bind.
 
 To use different addresses for HTTP and WebSocket, edit each transport's `host`
 in `server.json`. Set `0.0.0.0` explicitly to listen on every IPv4 interface again.

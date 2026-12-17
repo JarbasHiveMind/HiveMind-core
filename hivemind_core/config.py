@@ -242,11 +242,17 @@ def edit_server_config():
         if original is None:
             db.clear()
             db.update(_first_run_defaults({**_DEFAULT, "database": _default_database()}))
+        elif "network_protocol" not in db:
+            db["network_protocol"] = _first_run_defaults(_DEFAULT)["network_protocol"]
         yield db
         if _config_contents(path) != original:
             raise ServerConfigError(
                 f"{path} changed while editing; no changes were saved. "
                 "Retry after the other editor has finished.")
+        if original and any(line.lstrip().startswith((b"//", b"#"))
+                            for line in original.splitlines()):
+            click.echo(f"Warning: saving {path} removes its JSON comments. "
+                       "Edit the file manually to preserve comments.", err=True)
         db.store()
     except OSError as e:
         raise ServerConfigError(f"Could not save {path}: {e}") from e

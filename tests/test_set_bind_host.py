@@ -1,6 +1,8 @@
 """The bind command persists addresses without enabling or resetting transports."""
 import json
+import errno
 import os
+import socket
 from pathlib import Path
 
 import pytest
@@ -18,8 +20,118 @@ def server_file():
     return path
 
 
-def invoke(host="10.2.0.1"):
-    return CliRunner().invoke(hmcore_cmds, ["set-bind-host", host])
+def invoke(host="127.0.0.1", *, force=False):
+    return CliRunner().invoke(hmcore_cmds, ["set-bind-host", *(["--force"] if force else []), host])
+
+
+@pytest.mark.parametrize("existing", [False, True])
+@pytest.mark.parametrize("host,family", [("10.99.99.99", socket.AF_INET),
+                                        ("2001:db8::1", socket.AF_INET6)])
+def test_unavailable_address_does_not_change_config(server_file, monkeypatch, existing, host, family):
+    original = '{"network_protocol": {"hivemind-websocket-plugin": {}}}'
+    if existing:
+        server_file.write_text(original)
+    sockets = []
+
+    class UnavailableSocket:
+        closed = False
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.closed = True
+
+        def bind(self, endpoint):
+            assert endpoint == (host, 0)
+            raise OSError(errno.EADDRNOTAVAIL, "Cannot assign requested address")
+
+    def make_socket(actual_family, kind):
+        assert actual_family == family
+        assert kind == socket.SOCK_STREAM
+        probe = UnavailableSocket()
+        sockets.append(probe)
+        return probe
+
+    monkeypatch.setattr(socket, "socket", make_socket)
+    result = invoke(host)
+
+    assert result.exit_code != 0
+    assert "Cannot bind to" in result.output
+    assert "--force" in result.output
+    assert sockets and sockets[0].closed
+    if existing:
+        assert server_file.read_text() == original
+    else:
+        assert not server_file.exists()
+
+
+def test_force_skips_probe_and_saves_future_address(server_file, monkeypatch):
+    def unexpected_probe(*args, **kwargs):
+        raise AssertionError("--force must not open a probe socket")
+
+    monkeypatch.setattr(socket, "socket", unexpected_probe)
+    result = invoke("10.99.99.99", force=True)
+
+    assert result.exit_code == 0, result.output
+    protocols = json.loads(server_file.read_text())["network_protocol"]
+    assert protocols
+    assert all(settings["host"] == "10.99.99.99" for settings in protocols.values())
+
+
+def test_force_still_rejects_invalid_address(server_file):
+    result = invoke("10.2.0.0/16", force=True)
+
+    assert result.exit_code != 0
+    assert "use a local IPv4 or IPv6 address" in result.output
+    assert not server_file.exists()
+
+
+@pytest.mark.parametrize("installed", [{"hivemind-websocket-plugin": object()},
+                                       {"hivemind-websocket-plugin": object(),
+                                        "hivemind-http-plugin": object()}])
+def test_missing_transport_map_uses_defaults_without_backfilling(server_file, monkeypatch, installed):
+    original = {"presence": {"enabled": False}}
+    server_file.write_text(json.dumps(original))
+    monkeypatch.setattr("hivemind_core.config.find_plugins", lambda *args: installed)
+
+    result = invoke()
+
+    assert result.exit_code == 0, result.output
+    written = json.loads(server_file.read_text())
+    protocols = written.pop("network_protocol")
+    assert written == original
+    assert set(protocols) == set(installed)
+    assert all(settings["host"] == "127.0.0.1" for settings in protocols.values())
+    assert protocols["hivemind-websocket-plugin"]["port"] == 5678
+
+
+@pytest.mark.parametrize("comment", ["// hub for the garage, do not expose", "# keep private"])
+def test_commented_minimal_config_warns_without_pinning_defaults(server_file, comment):
+    server_file.write_text('{\n  ' + comment + '\n  "network_protocol": '
+                           '{"hivemind-websocket-plugin": {"host": "0.0.0.0", "port": 5678}}\n}')
+
+    result = invoke()
+
+    assert result.exit_code == 0, result.output
+    assert "removes its JSON comments" in result.stderr
+    assert str(server_file) in result.stderr
+    assert json.loads(server_file.read_text()) == {"network_protocol": {
+        "hivemind-websocket-plugin": {"host": "127.0.0.1", "port": 5678}}}
+
+
+def test_comment_like_strings_do_not_trigger_warning(server_file):
+    original = {"network_protocol": {"hivemind-websocket-plugin": {}},
+                "note": "// not a comment", "url": "https://example.com/#fragment"}
+    server_file.write_text(json.dumps(original, indent=2))
+
+    result = invoke()
+
+    assert result.exit_code == 0, result.output
+    assert "removes its JSON comments" not in result.stderr
+    written = json.loads(server_file.read_text())
+    assert written["note"] == original["note"]
+    assert written["url"] == original["url"]
 
 
 def test_updates_both_listeners_and_preserves_other_settings(server_file):
@@ -49,7 +161,7 @@ def test_updates_both_listeners_and_preserves_other_settings(server_file):
     assert "Restart the hub" in result.output
     expected = expected_config["network_protocol"]
     for name in ("hivemind-websocket-plugin", "hivemind-http-plugin"):
-        expected[name]["host"] = "10.2.0.1"
+        expected[name]["host"] = "127.0.0.1"
     written = json.loads(server_file.read_text())
     assert written == expected_config
     assert get_server_config()["network_protocol"] == expected
@@ -63,7 +175,7 @@ def test_updates_both_listeners_and_preserves_other_settings(server_file):
 def test_changes_only_enabled_listener(server_file, host, transport):
     server_file.write_text(json.dumps({"network_protocol": {transport: {"port": 6000}}}))
 
-    result = invoke(host)
+    result = invoke(host, force=True)
 
     assert result.exit_code == 0, result.output
     assert json.loads(server_file.read_text())["network_protocol"] == {
@@ -75,9 +187,9 @@ def test_first_run_uses_installed_transport_defaults(server_file):
 
     assert result.exit_code == 0, result.output
     protocols = get_server_config()["network_protocol"]
-    assert protocols["hivemind-websocket-plugin"]["host"] == "10.2.0.1"
+    assert protocols["hivemind-websocket-plugin"]["host"] == "127.0.0.1"
     assert protocols["hivemind-websocket-plugin"]["port"] == 5678
-    assert all(settings["host"] == "10.2.0.1" for settings in protocols.values())
+    assert all(settings["host"] == "127.0.0.1" for settings in protocols.values())
 
 
 @pytest.mark.parametrize("host", ["", "10.2.0.0/16", "10.2.x.x", "10.2.0.1:5678",
@@ -128,10 +240,10 @@ def test_invalid_json_is_preserved(server_file):
     assert server_file.read_text() == original
 
 
-@pytest.mark.parametrize("body", [{}, {"network_protocol": None},
+@pytest.mark.parametrize("body", [{"network_protocol": None},
                                   {"network_protocol": []},
                                   {"network_protocol": "0.0.0.0"}])
-def test_missing_or_malformed_transport_map_is_preserved(server_file, body):
+def test_malformed_transport_map_is_preserved(server_file, body):
     original = json.dumps(body)
     server_file.write_text(original)
 
@@ -155,7 +267,7 @@ def test_first_run_never_saves_wildcard_defaults(server_file, monkeypatch):
     assert result.exit_code != 0
     protocols = json.loads(server_file.read_text())["network_protocol"]
     assert protocols
-    assert all(settings["host"] == "10.2.0.1" for settings in protocols.values())
+    assert all(settings["host"] == "127.0.0.1" for settings in protocols.values())
 
 
 def test_first_run_save_failure_leaves_no_config(server_file, monkeypatch):
