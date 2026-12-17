@@ -2,6 +2,8 @@
 # Copyright (C) 2026 Casimiro Ferreira
 # SPDX-License-Identifier: Apache-2.0
 import os.path
+from contextlib import contextmanager
+from pathlib import Path
 from typing import Mapping, Optional
 
 from hivemind_plugin_manager import HiveMindPluginTypes, find_plugins
@@ -188,14 +190,8 @@ class ServerConfigError(click.ClickException):
     """server.json exists but cannot be read; it is never overwritten."""
 
 
-def get_server_config() -> JsonStorageXDG:
-    """from ~/.config/hivemind-core/server.json
-
-    Raises ``ServerConfigError`` when the file exists but does not parse
-    (an empty file included), so a hand-edit typo never replaces the
-    operator's settings with defaults.
-    """
-    defaults = {**_DEFAULT, "database": _default_database()}
+def _read_server_config() -> JsonStorageXDG:
+    """Read the saved configuration without repairing it or writing defaults."""
     folder = xdg_config_home()
     path = os.path.join(folder, "hivemind-core", "server.json")
     parsed = None
@@ -222,6 +218,54 @@ def get_server_config() -> JsonStorageXDG:
     if parsed is not None:
         db.clear()
         db.update(parsed)
+    return db
+
+
+def _config_contents(path: Path) -> Optional[bytes]:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+@contextmanager
+def edit_server_config():
+    """Edit saved values, initializing a missing file only at the final save.
+
+    Reject edits made since the initial read. This is optimistic detection,
+    not a lock on external editors: operators must serialize manual edits.
+    """
+    path = Path(xdg_config_home()) / "hivemind-core" / "server.json"
+    try:
+        original = _config_contents(path)
+        db = _read_server_config()
+        if original is None:
+            db.clear()
+            db.update(_first_run_defaults({**_DEFAULT, "database": _default_database()}))
+        elif "network_protocol" not in db:
+            db["network_protocol"] = _first_run_defaults(_DEFAULT)["network_protocol"]
+        yield db
+        if _config_contents(path) != original:
+            raise ServerConfigError(
+                f"{path} changed while editing; no changes were saved. "
+                "Retry after the other editor has finished.")
+        if original and any(line.lstrip().startswith((b"//", b"#"))
+                            for line in original.splitlines()):
+            click.echo(f"Warning: saving {path} removes its JSON comments. "
+                       "Edit the file manually to preserve comments.", err=True)
+        db.store()
+    except OSError as e:
+        raise ServerConfigError(f"Could not save {path}: {e}") from e
+
+
+def get_server_config() -> JsonStorageXDG:
+    """Read ~/.config/hivemind-core/server.json and fill runtime defaults.
+
+    Raises ``ServerConfigError`` when an existing file does not parse,
+    including an empty file, without replacing the operator's settings.
+    """
+    defaults = {**_DEFAULT, "database": _default_database()}
+    db = _read_server_config()
     if not os.path.isfile(db.path):
         db.merge(_first_run_defaults(defaults))
         db.store()
