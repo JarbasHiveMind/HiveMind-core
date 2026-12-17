@@ -117,7 +117,13 @@ def own_listener_for(host: str, port: int, network_protocol: Mapping) -> Optiona
     for name, conf in network_protocol.items():
         if not isinstance(conf, Mapping) or conf.get("port") is None:
             continue
-        if int(conf["port"]) != int(port):
+        try:
+            listener_port = int(conf["port"])
+        except (TypeError, ValueError):
+            # not a port anything listens on; a transport that is not
+            # installed is skipped later and must not abort startup here
+            continue
+        if listener_port != int(port):
             continue
         listener_host = str(conf.get("host", "")).strip().lower()
         if local_host and (listener_host in _WILDCARD or _is_this_machine(listener_host)):

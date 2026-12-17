@@ -3,6 +3,8 @@ import json
 import errno
 import os
 import socket
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -317,4 +319,24 @@ def test_write_failure_reports_path_and_preserves_config(server_file, monkeypatc
     assert result.exit_code != 0
     assert "Could not save" in result.output
     assert str(server_file) in result.output
+    assert server_file.read_text() == original
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="uses RLIMIT_FSIZE to interrupt a write")
+def test_save_interrupted_partway_preserves_config(server_file):
+    original = json.dumps({"network_protocol": {"hivemind-websocket-plugin": {}},
+                           "notes": ["x" * 80] * 200})
+    server_file.write_text(original)
+    script = (
+        "import resource, signal\n"
+        "from hivemind_core.scripts import hmcore_cmds\n"
+        "signal.signal(signal.SIGXFSZ, signal.SIG_IGN)\n"
+        "resource.setrlimit(resource.RLIMIT_FSIZE, (4096, 4096))\n"
+        "hmcore_cmds(['set-bind-host', '--force', '127.0.0.2'])\n"
+    )
+    result = subprocess.run([sys.executable, "-B", "-c", script],
+                            capture_output=True, text=True, timeout=120)
+
+    assert result.returncode != 0
+    assert "Could not save" in result.stderr, result.stderr
     assert server_file.read_text() == original

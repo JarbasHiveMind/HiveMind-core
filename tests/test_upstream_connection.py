@@ -312,6 +312,18 @@ class TestUpstreamIsNotThisNode(unittest.TestCase):
                 client.assert_not_called()
                 hm_protocol.bind_upstream.assert_not_called()
 
+    def test_a_transport_with_a_non_numeric_port_does_not_abort_startup(self):
+        """A transport that is not installed is skipped by the plugin factory,
+        so whatever its ``port`` says must not stop the node from starting."""
+        for port in ("unused", "", [5678], {}):
+            with self.subTest(port=port), \
+                    patch.object(self, "LISTENERS", {
+                        "some-custom-plugin": {"port": port}, **self.LISTENERS}):
+                result, client, _ = self._connect("10.0.0.1", 5678)
+                self.assertIsNotNone(result)
+                client.assert_called_once()
+                self.assertIsNone(self._connect("127.0.0.1", 5678)[0])
+
     def test_private_literal_matching_listener_is_refused(self):
         with patch.object(self, "LISTENERS", {"hivemind-websocket-plugin": {
                 "host": "10.2.0.1", "port": 5678}}):
