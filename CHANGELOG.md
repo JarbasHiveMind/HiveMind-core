@@ -1,5 +1,13 @@
 # Changelog
 
+## [5.3.17a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.17a2) (2026-12-18)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.17a1...5.3.17a2)
+
+**Merged pull requests:**
+
+- feat: add a command to configure listener bind addresses [\#425](https://github.com/JarbasHiveMind/HiveMind-core/pull/425) ([bestouff](https://github.com/bestouff))
+
 ## [5.3.17a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.17a1) (2026-12-07)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.16a1...5.3.17a1)
@@ -347,17 +355,9 @@
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.1.1a2...5.1.2a1)
 
-**Merged pull requests:**
-
-- fix: contain handler exceptions in handle\_message so a satellite gets a close frame [\#321](https://github.com/JarbasHiveMind/HiveMind-core/pull/321) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
-
 ## [5.1.1a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.1.1a2) (2026-09-10)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.1.1a1...5.1.1a2)
-
-**Merged pull requests:**
-
-- docs: cite the governing specification in the module docstring [\#320](https://github.com/JarbasHiveMind/HiveMind-core/pull/320) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
 
 ## [5.1.1a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.1.1a1) (2026-09-10)
 
