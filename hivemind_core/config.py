@@ -121,10 +121,9 @@ _DEFAULT = {
     # satellites' own ping period, or a node's entry in remote maps goes stale.
     "ping_flood_interval": 30,
 
-    # NODE-1 §4 scale boundary: refuse to forward a BROADCAST, PROPAGATE or
-    # CASCADE whose route already carries more than this many hops. The route
-    # is the only hop record on the wire, so this is the only ceiling that can
-    # be expressed. 0 leaves floods unbounded, which is right for one server
+    # NODE-1 §4 scale boundary: refuse to forward a PROPAGATE or CASCADE whose
+    # route already carries more than this many hops. A BROADCAST records no
+    # relay hop, so this does not bound it. 0 leaves floods unbounded, which is right for one server
     # and its satellites; set it on a large or densely cross-connected mesh.
     # Local delivery is unaffected: the node still handles the message, it
     # only stops fanning it out.

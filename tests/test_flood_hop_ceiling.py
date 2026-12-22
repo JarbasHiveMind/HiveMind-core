@@ -6,12 +6,15 @@ that already carries more than a configured number of hops." The route is the
 only hop record on the wire. ``max_flood_hops`` is that ceiling; 0 leaves the
 flood unbounded.
 """
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
+
+import pytest
 
 from hivemind_bus_client.hive_map import FloodIdCache
 from hivemind_bus_client.message import HiveMessage, HiveMessageType
 from ovos_bus_client.message import Message
 
+from hivemind_core import protocol as protocol_module
 from hivemind_core.protocol import HiveMindListenerProtocol
 
 
@@ -54,12 +57,6 @@ def _propagate(hops: int) -> HiveMessage:
     return HiveMessage(HiveMessageType.PROPAGATE, payload=inner, route=route)
 
 
-def _broadcast(hops: int) -> HiveMessage:
-    inner = HiveMessage(HiveMessageType.BUS, payload=Message("speak", {"utterance": "hi"}))
-    route = [{"source": f"node-{i}", "targets": [f"node-{i + 1}"]} for i in range(hops)]
-    return HiveMessage(HiveMessageType.BROADCAST, payload=inner, route=route)
-
-
 def _fan_out(node, handler, message):
     origin = _peer("sat-origin")
     others = [_peer("sat-1"), _peer("sat-2")]
@@ -76,11 +73,6 @@ def test_a_propagate_past_the_ceiling_is_not_forwarded():
 def test_a_propagate_at_the_ceiling_is_forwarded():
     node = _make_node(max_flood_hops=1)
     assert _fan_out(node, node.handle_propagate_message, _propagate(hops=1)) == 2
-
-
-def test_a_broadcast_past_the_ceiling_is_not_forwarded():
-    node = _make_node(max_flood_hops=1)
-    assert _fan_out(node, node.handle_broadcast_message, _broadcast(hops=2)) == 0
 
 
 def test_zero_leaves_the_flood_unbounded():
@@ -108,10 +100,24 @@ def test_a_relay_does_not_pass_a_propagate_from_its_master_past_the_ceiling():
     assert _relay_fan_out(node, node.propagate_from_master, _propagate(hops=1)) == 2
 
 
-def test_a_relay_does_not_pass_a_broadcast_from_its_master_past_the_ceiling():
+def _ping(hops: int) -> HiveMessage:
+    inner = HiveMessage(HiveMessageType.PING, {"flood_id": "flood-1", "peer": "node-0"})
+    route = [{"source": f"node-{i}", "targets": [f"node-{i + 1}"]} for i in range(hops)]
+    return HiveMessage(HiveMessageType.PROPAGATE, payload=inner, route=route)
+
+
+def test_a_refused_flood_does_not_block_a_shorter_copy():
     node = _make_node(max_flood_hops=1)
-    assert _relay_fan_out(node, node.broadcast_from_master, _broadcast(hops=2)) == 0
-    assert _relay_fan_out(node, node.broadcast_from_master, _broadcast(hops=1)) == 2
+    assert _relay_fan_out(node, node.propagate_from_master, _ping(hops=2)) == 0
+    assert _relay_fan_out(node, node.propagate_from_master, _ping(hops=1)) == 2
+
+
+@pytest.mark.parametrize("value", [float("inf"), "inf"])
+def test_an_infinite_ceiling_falls_back_to_no_ceiling(value):
+    with patch.object(protocol_module, "get_server_config",
+                      return_value={"max_flood_hops": value}):
+        node = HiveMindListenerProtocol(agent_protocol=MagicMock(), db=MagicMock())
+    assert node.max_flood_hops == 0
 
 
 def test_the_first_refusal_on_a_connection_is_logged_at_info(caplog):

@@ -8,6 +8,7 @@ import hashlib
 import inspect
 import json
 import logging
+import math
 import os
 import threading
 import time
@@ -392,7 +393,7 @@ class HiveMindClientConnection:
     # ``name::session_id`` string. See ``handle_hello_message``.
     _peer_suffix: str = field(default="", init=False, repr=False)
 
-    # NODE-1 §4: set once this connection has had a BROADCAST/PROPAGATE/CASCADE
+    # NODE-1 §4: set once this connection has had a PROPAGATE/CASCADE
     # refused for crossing ``max_flood_hops``. Resets to False on reconnect
     # because each connection is a fresh ``HiveMindClientConnection`` instance
     # (see ``handle_hello_message``), so a first refusal on the new connection
@@ -1040,10 +1041,11 @@ class HiveMindListenerProtocol:
             get_server_config().get("ping_flood_interval", 30),
             30.0,
         )
-        self.max_flood_hops = int(_non_negative_float(
+        hops = _non_negative_float(
             get_server_config().get("max_flood_hops", 0),
             0.0,
-        ))
+        )
+        self.max_flood_hops = int(hops) if math.isfinite(hops) else 0
         cfg = get_server_config()
         window = _non_negative_float(cfg.get("handshake_failure_window", 60), 60.0)
         self._key_failures = HandshakeFailureLimiter(
@@ -2794,10 +2796,6 @@ class HiveMindListenerProtocol:
             if site and site == self.identity.site_id:
                 self.handle_bus_message(message.payload, client)
 
-        if self._over_hop_ceiling(message):
-            self._log_hop_ceiling_refusal(client, "BROADCAST", message)
-            return
-
         # broadcast message to other peers (NODE-1 §3.3: keep the envelope)
         fwd = self._rewrap(message, payload)
         # snapshot: disconnects/reconnects mutate self.clients from other threads
@@ -2867,6 +2865,8 @@ class HiveMindListenerProtocol:
         the message already carries more hops in its ``route`` than that.
         Checked against the route as received, before this node names
         itself in it. Local delivery still happens; only forwarding stops.
+        BROADCAST is not checked: no node records a relay hop for it
+        (NODE-1 §3.4), so its route does not grow.
         """
         return 0 < self.max_flood_hops < len(message.route or [])
 
@@ -3304,13 +3304,13 @@ class HiveMindListenerProtocol:
                       f"this node {self._node_id} (NODE-1 §3.4); "
                       f"route={message.route}")
             return
-        if self._already_forwarded_flood(message):
-            LOG.debug(f"not relaying {message.msg_type} for already seen "
-                      f"flood_id={self._flood_id(message)} (MSG-1 §4)")
-            return
         if self._over_hop_ceiling(message):
             self._log_master_relay_ceiling_refusal(
                 HiveMessageType(message.msg_type).name, message)
+            return
+        if self._already_forwarded_flood(message):
+            LOG.debug(f"not relaying {message.msg_type} for already seen "
+                      f"flood_id={self._flood_id(message)} (MSG-1 §4)")
             return
         self._append_self_hop(message)
         plaintext = message.serialize()
@@ -3328,9 +3328,6 @@ class HiveMindListenerProtocol:
         directly connected downstream nodes, never re-broadcast by recipients.
         It only ever travels upstream-to-downstream, so it cannot cycle.
         """
-        if self._over_hop_ceiling(message):
-            self._log_master_relay_ceiling_refusal("BROADCAST", message)
-            return
         plaintext = message.serialize()
         for conn in list(self.clients.values()):
             try:
