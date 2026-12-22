@@ -1,5 +1,13 @@
 # Changelog
 
+## [5.3.17a3](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.17a3) (2026-12-22)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.17a2...5.3.17a3)
+
+**Merged pull requests:**
+
+- chore: require Python 3.11 or later [\#424](https://github.com/JarbasHiveMind/HiveMind-core/pull/424) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [5.3.17a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.17a2) (2026-12-18)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.17a1...5.3.17a2)
@@ -529,15 +537,15 @@
 
 ## [4.12.4a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.12.4a1) (2026-08-10)
 
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.12.3a1...4.12.4a1)
-
-## [4.12.3a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.12.3a1) (2026-08-10)
-
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.12.2a1...4.12.3a1)
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.12.2a1...4.12.4a1)
 
 ## [4.12.2a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.12.2a1) (2026-08-10)
 
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.12.1a1...4.12.2a1)
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.12.3a1...4.12.2a1)
+
+## [4.12.3a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.12.3a1) (2026-08-10)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.12.1a1...4.12.3a1)
 
 ## [4.12.1a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.12.1a1) (2026-08-10)
 
