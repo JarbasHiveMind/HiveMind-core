@@ -58,7 +58,7 @@ The last line of the output gives the count of tests that passed and failed. No 
 
 | Workflow | What it runs |
 | :--- | :--- |
-| `build_tests.yml` | all of `tests/`, `tests/e2e/` included, with the `test` extra, on Python 3.10, 3.11, 3.12 and 3.13 |
+| `build_tests.yml` | all of `tests/`, `tests/e2e/` included, with the `test` extra, on Python 3.11, 3.12 and 3.13 |
 | `integration_tests.yml` | `tests/e2e/test_query_ovoscope_e2e.py` with the `integration` extra |
 | `coverage.yml` | `tests/e2e/` with the `test` extra, on Python 3.11 |
 | `lint.yml` | the linter |
