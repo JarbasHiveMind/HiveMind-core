@@ -1,7 +1,9 @@
 # hivemind-core
 # Copyright (C) 2026 Casimiro Ferreira
 # SPDX-License-Identifier: Apache-2.0
+import ipaddress
 import os
+import socket
 from typing import Optional
 
 import click
@@ -14,7 +16,7 @@ from hivemind_plugin_manager.database import Client
 
 from hivemind_core.database import ClientDatabase
 from hivemind_core.service import HiveMindService
-from hivemind_core.config import get_server_config
+from hivemind_core.config import edit_server_config, get_server_config
 
 
 def parse_client_metadata(metadata):
@@ -108,6 +110,73 @@ def print_config():
 @hmcore_cmds.command(help="Start listening for HiveMind connections.", name="listen")
 def listen():
     HiveMindService().run()
+
+
+@hmcore_cmds.command(
+    help="Save the local bind address for enabled HTTP and WebSocket listeners. "
+         "Restart the hub to apply it.",
+    name="set-bind-host",
+)
+@click.argument("host")
+@click.option("--force", is_flag=True,
+              help="Skip the local bind check for an address available only later or in another network namespace.")
+def set_bind_host(host, force):
+    """Change listener addresses without changing ports or enabling transports."""
+    try:
+        address = ipaddress.ip_address(host)
+        # listeners open IPv6 sockets with IPV6_V6ONLY, which cannot bind ::ffff:a.b.c.d
+        if address.version == 6 and address.ipv4_mapped:
+            address = address.ipv4_mapped
+        host = str(address)
+    except ValueError as e:
+        raise click.BadParameter(
+            "use a local IPv4 or IPv6 address, such as 10.2.0.1 or ::1; "
+            "subnets, URLs, and port numbers are not bind addresses",
+            param_hint="HOST",
+        ) from e
+
+    if not force:
+        family = socket.AF_INET if address.version == 4 else socket.AF_INET6
+        try:
+            with socket.socket(family, socket.SOCK_STREAM) as probe:
+                endpoint = (host, 0)
+                if getattr(address, "scope_id", None):
+                    # a (host, port) pair drops the zone of fe80::1%eth0
+                    endpoint = socket.getaddrinfo(
+                        host, 0, family, socket.SOCK_STREAM, 0,
+                        socket.AI_NUMERICHOST)[0][4]
+                probe.bind(endpoint)
+        except OSError as e:
+            raise click.ClickException(
+                f"Cannot bind to {host} in this network namespace: {e}. "
+                "Choose an available local address, or use --force to configure "
+                "an address for later use. No configuration was saved.") from e
+
+    with edit_server_config() as cfg:
+        protocols = cfg.get("network_protocol")
+        if not isinstance(protocols, dict):
+            raise click.ClickException(
+                "network_protocol must be a JSON object; "
+                "fix server.json before changing its bind address.")
+        listeners = [name for name in ("hivemind-websocket-plugin",
+                                       "hivemind-http-plugin")
+                     if name in protocols]
+        if not listeners:
+            raise click.ClickException(
+                "No HTTP or WebSocket listener is enabled in network_protocol. "
+                "Enable a transport in server.json first.")
+        for name in listeners:
+            if not isinstance(protocols[name], dict):
+                raise click.ClickException(
+                    f"network_protocol.{name} must be a JSON object; "
+                    "fix server.json before changing its bind address.")
+
+        cfg["network_protocol"] = {
+            name: {**settings, "host": host} if name in listeners else settings
+            for name, settings in protocols.items()
+        }
+    click.echo(f"Saved bind address {host} for {', '.join(listeners)} "
+               f"in {cfg.path}. Restart the hub to apply it.")
 
 
 @hmcore_cmds.command(
@@ -220,7 +289,9 @@ def add_client(name, access_key, password, admin, metadata, allow_weak_password,
             print(
                 "\nNOTE: Allowed message types is empty — this client will be DENIED on every message.\n"
                 "      Grant access explicitly, e.g.:\n"
-                f"      hivemind-core allow-msg recognizer_loop:utterance {user.client_id}\n"
+                f"      hivemind-core allow-msg ovos.utterance.handle recognizer_loop:utterance {user.client_id}\n"
+                "      (a client is admitted on the exact topic it sends: ovos.utterance.handle is\n"
+                "      the current name, recognizer_loop:utterance the legacy one)\n"
                 "      (admin status does not exempt a client from the message type whitelist)"
             )
 

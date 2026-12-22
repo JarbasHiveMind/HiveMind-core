@@ -1,5 +1,178 @@
 # Changelog
 
+## [5.3.17a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.17a2) (2026-12-18)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.17a1...5.3.17a2)
+
+**Merged pull requests:**
+
+- feat: add a command to configure listener bind addresses [\#425](https://github.com/JarbasHiveMind/HiveMind-core/pull/425) ([bestouff](https://github.com/bestouff))
+
+## [5.3.17a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.17a1) (2026-12-07)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.16a1...5.3.17a1)
+
+**Closed issues:**
+
+- HELLO with no session\_id: the connection id depends on a Session.deserialize defect \(default session after ovos-bus-client \#446\) [\#421](https://github.com/JarbasHiveMind/HiveMind-core/issues/421)
+
+**Merged pull requests:**
+
+- fix: a HELLO session with no session\_id keeps the connection's session id [\#422](https://github.com/JarbasHiveMind/HiveMind-core/pull/422) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [5.3.16a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.16a1) (2026-11-27)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.15a3...5.3.16a1)
+
+**Closed issues:**
+
+- hub has no node identity on a fresh box, every handshake fails with 1011 [\#417](https://github.com/JarbasHiveMind/HiveMind-core/issues/417)
+
+**Merged pull requests:**
+
+- fix: give the hub identity the app name hivemind-core [\#418](https://github.com/JarbasHiveMind/HiveMind-core/pull/418) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [5.3.15a3](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.15a3) (2026-11-27)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.15a2...5.3.15a3)
+
+**Merged pull requests:**
+
+- docs: README, docs index, navigation and agent hints [\#416](https://github.com/JarbasHiveMind/HiveMind-core/pull/416) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [5.3.15a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.15a2) (2026-11-27)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.15a1...5.3.15a2)
+
+**Merged pull requests:**
+
+- chore: refactor pass on hivemind\_core \(comments, guards, decode constant\) [\#414](https://github.com/JarbasHiveMind/HiveMind-core/pull/414) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [5.3.15a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.15a1) (2026-11-27)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.14a1...5.3.15a1)
+
+**Merged pull requests:**
+
+- fix: rate-limit failed handshakes per access key and source IP [\#412](https://github.com/JarbasHiveMind/HiveMind-core/pull/412) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [5.3.14a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.14a1) (2026-11-27)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.13a1...5.3.14a1)
+
+**Merged pull requests:**
+
+- fix: an unreadable frame is dropped on a live session, a malformed HELLO or HANDSHAKE closes [\#406](https://github.com/JarbasHiveMind/HiveMind-core/pull/406) ([JarbasAl](https://github.com/JarbasAl))
+
+## [5.3.13a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.13a1) (2026-11-13)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.12a1...5.3.13a1)
+
+**Merged pull requests:**
+
+- fix: never overwrite a server.json that does not parse [\#408](https://github.com/JarbasHiveMind/HiveMind-core/pull/408) ([JarbasAl](https://github.com/JarbasAl))
+
+## [5.3.12a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.12a1) (2026-11-13)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.11a1...5.3.12a1)
+
+**Merged pull requests:**
+
+- fix: a coded close reaches the transport in the shape the transport takes [\#370](https://github.com/JarbasHiveMind/HiveMind-core/pull/370) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [5.3.11a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.11a1) (2026-11-13)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.10a2...5.3.11a1)
+
+**Merged pull requests:**
+
+- fix: a Noise handshake abort names the exception that caused it [\#371](https://github.com/JarbasHiveMind/HiveMind-core/pull/371) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [5.3.10a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.10a2) (2026-11-13)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.10a1...5.3.10a2)
+
+**Merged pull requests:**
+
+- test: three more files stop writing into the shared tmp [\#376](https://github.com/JarbasHiveMind/HiveMind-core/pull/376) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [5.3.10a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.10a1) (2026-10-21)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.9a2...5.3.10a1)
+
+**Merged pull requests:**
+
+- fix: a CASCADE this node answers itself is routed back to the relay [\#397](https://github.com/JarbasHiveMind/HiveMind-core/pull/397) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [5.3.9a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.9a2) (2026-10-21)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.9a1...5.3.9a2)
+
+**Merged pull requests:**
+
+- test: the streaming QUERY e2e reads the speak frame, not the newest frame [\#398](https://github.com/JarbasHiveMind/HiveMind-core/pull/398) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [5.3.9a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.9a1) (2026-10-21)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.8a1...5.3.9a1)
+
+## [5.3.8a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.8a1) (2026-10-21)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.7a2...5.3.8a1)
+
+**Merged pull requests:**
+
+- fix: a QUERY or CASCADE minted a query\_id carries it to the next node [\#394](https://github.com/JarbasHiveMind/HiveMind-core/pull/394) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [5.3.7a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.7a2) (2026-10-21)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.7a1...5.3.7a2)
+
+**Merged pull requests:**
+
+- test: the real-OVOS QUERY e2e finds the hello-world skill and runs [\#396](https://github.com/JarbasHiveMind/HiveMind-core/pull/396) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+- fix: shutdown releases the threads waiting for a query worker slot [\#395](https://github.com/JarbasHiveMind/HiveMind-core/pull/395) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [5.3.7a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.7a1) (2026-10-20)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.6a1...5.3.7a1)
+
+**Merged pull requests:**
+
+- fix: do not escalate or fan out a QUERY or CASCADE the node's policy chain denied [\#390](https://github.com/JarbasHiveMind/HiveMind-core/pull/390) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [5.3.6a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.6a1) (2026-10-20)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.5a1...5.3.6a1)
+
+**Merged pull requests:**
+
+- fix: answer QUERY and CASCADE off the IOLoop [\#389](https://github.com/JarbasHiveMind/HiveMind-core/pull/389) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [5.3.5a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.5a1) (2026-10-20)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.4a1...5.3.5a1)
+
+**Merged pull requests:**
+
+- fix: treat ovos.utterance.handle like recognizer\_loop:utterance [\#388](https://github.com/JarbasHiveMind/HiveMind-core/pull/388) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [5.3.4a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.4a1) (2026-10-20)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.3a1...5.3.4a1)
+
+**Merged pull requests:**
+
+- fix: apply first-run transport defaults to a server.json without network\_protocol [\#386](https://github.com/JarbasHiveMind/HiveMind-core/pull/386) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [5.3.3a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.3a1) (2026-09-28)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.2a2...5.3.3a1)
+
+**Merged pull requests:**
+
+- fix: the node owns the Layer-1 routing keys, a peer writes neither [\#382](https://github.com/JarbasHiveMind/HiveMind-core/pull/382) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [5.3.2a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.2a2) (2026-09-28)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.2a1...5.3.2a2)
@@ -166,10 +339,6 @@
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.1.3a1...5.1.4a1)
 
-**Closed issues:**
-
-- v3-Noise flag-day tail: crypto\_key still referenced across the ecosystem \(some real dev-red\) [\#315](https://github.com/JarbasHiveMind/HiveMind-core/issues/315)
-
 **Merged pull requests:**
 
 - fix: name a missing network transport, and enable only installed ones [\#333](https://github.com/JarbasHiveMind/HiveMind-core/pull/333) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
@@ -177,10 +346,6 @@
 ## [5.1.3a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.1.3a1) (2026-09-11)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.1.2a1...5.1.3a1)
-
-**Closed issues:**
-
-- handle\_binary\_message: a raising binary-data plugin kills the connection with no close code [\#316](https://github.com/JarbasHiveMind/HiveMind-core/issues/316)
 
 **Merged pull requests:**
 
@@ -190,194 +355,97 @@
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.1.1a2...5.1.2a1)
 
-**Merged pull requests:**
-
-- fix: contain handler exceptions in handle\_message so a satellite gets a close frame [\#321](https://github.com/JarbasHiveMind/HiveMind-core/pull/321) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
-- fix: derive the Noise PSK off the IOLoop, early, and persist it per client [\#318](https://github.com/JarbasHiveMind/HiveMind-core/pull/318) ([goldyfruit](https://github.com/goldyfruit))
-
 ## [5.1.1a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.1.1a2) (2026-09-10)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.1.1a1...5.1.1a2)
-
-**Merged pull requests:**
-
-- docs: cite the governing specification in the module docstring [\#320](https://github.com/JarbasHiveMind/HiveMind-core/pull/320) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
 
 ## [5.1.1a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.1.1a1) (2026-09-10)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.1.0a2...5.1.1a1)
 
-**Merged pull requests:**
-
-- fix: persist the INTERCOM origin pin in the client database [\#317](https://github.com/JarbasHiveMind/HiveMind-core/pull/317) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [5.1.0a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.1.0a2) (2026-09-04)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.1.0a1...5.1.0a2)
-
-**Merged pull requests:**
-
-- test: re-enable ping\_flood e2e, pin hivescope\>=0.8.4a1 [\#313](https://github.com/JarbasHiveMind/HiveMind-core/pull/313) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [5.1.0a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.1.0a1) (2026-09-04)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.0.0a1...5.1.0a1)
 
-**Merged pull requests:**
-
-- feat: send oversize v3 messages via multi-frame Noise chunking [\#311](https://github.com/JarbasHiveMind/HiveMind-core/pull/311) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [5.0.0a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.0.0a1) (2026-09-04)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.15.0a1...5.0.0a1)
-
-**Breaking changes:**
-
-- feat!: v3 Noise is the sole transport crypto — remove legacy v1/v2 handshake, crypto\_key, and AES path \(flag-day\) [\#309](https://github.com/JarbasHiveMind/HiveMind-core/pull/309) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [4.15.0a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.15.0a1) (2026-09-03)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.14.2a1...4.15.0a1)
 
-**Merged pull requests:**
-
-- feat: un-NAT the client session in core send\(\) \(BRIDGE-1 §4 outbound half\) [\#306](https://github.com/JarbasHiveMind/HiveMind-core/pull/306) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [4.14.2a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.14.2a1) (2026-09-03)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.14.1a1...4.14.2a1)
-
-**Merged pull requests:**
-
-- fix: handshake decision keys on negotiated connection capability, not a provisioned crypto\_key \(prevents transport downgrade\) [\#305](https://github.com/JarbasHiveMind/HiveMind-core/pull/305) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [4.14.1a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.14.1a1) (2026-09-03)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.14.0a2...4.14.1a1)
 
-**Merged pull requests:**
-
-- fix: add-client refuses a legacy crypto\_key on a node that requires the v3 Noise handshake [\#303](https://github.com/JarbasHiveMind/HiveMind-core/pull/303) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [4.14.0a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.14.0a2) (2026-09-03)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.14.0a1...4.14.0a2)
-
-**Merged pull requests:**
-
-- chore\(deps\): require hivemind-ovos-agent-plugin\>=0.4.0a1 for session-owned routing [\#301](https://github.com/JarbasHiveMind/HiveMind-core/pull/301) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [4.14.0a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.14.0a1) (2026-09-03)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.13.23a1...4.14.0a1)
 
-**Merged pull requests:**
-
-- feat: identity-scoped durable session namespace \(survives reconnect\) [\#299](https://github.com/JarbasHiveMind/HiveMind-core/pull/299) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [4.13.23a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.13.23a1) (2026-09-03)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.13.22a1...4.13.23a1)
-
-**Merged pull requests:**
-
-- fix: policy chain fails closed on malformed verdict return and deleted client row [\#297](https://github.com/JarbasHiveMind/HiveMind-core/pull/297) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [4.13.22a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.13.22a1) (2026-09-02)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.13.21a1...4.13.22a1)
 
-**Merged pull requests:**
-
-- fix: fail gracefully on malformed HELLO session and non-conforming config [\#295](https://github.com/JarbasHiveMind/HiveMind-core/pull/295) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [4.13.21a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.13.21a1) (2026-09-02)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.13.20a1...4.13.21a1)
-
-**Merged pull requests:**
-
-- fix: add-client refuses to overwrite an existing access key instead of silently demoting [\#293](https://github.com/JarbasHiveMind/HiveMind-core/pull/293) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [4.13.20a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.13.20a1) (2026-09-02)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.13.19a1...4.13.20a1)
 
-**Merged pull requests:**
-
-- fix: refresh can\_escalate/can\_propagate/can\_broadcast per message [\#291](https://github.com/JarbasHiveMind/HiveMind-core/pull/291) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [4.13.19a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.13.19a1) (2026-09-01)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.13.18a1...4.13.19a1)
-
-**Merged pull requests:**
-
-- fix: close 1008 on handshake-time auth/credential rejections [\#289](https://github.com/JarbasHiveMind/HiveMind-core/pull/289) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [4.13.18a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.13.18a1) (2026-09-01)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.13.17a1...4.13.18a1)
 
-**Merged pull requests:**
-
-- fix: derive Layer-1 session per message and merge session contents [\#287](https://github.com/JarbasHiveMind/HiveMind-core/pull/287) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [4.13.17a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.13.17a1) (2026-09-01)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.13.16a1...4.13.17a1)
-
-**Merged pull requests:**
-
-- fix: re-resolve is\_admin fresh in the post-transformer session re-stamp [\#285](https://github.com/JarbasHiveMind/HiveMind-core/pull/285) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [4.13.16a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.13.16a1) (2026-09-01)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.13.15a3...4.13.16a1)
 
-**Merged pull requests:**
-
-- fix: re-assert Layer-1 session after transformers and refresh is\_admin for all admin gates [\#283](https://github.com/JarbasHiveMind/HiveMind-core/pull/283) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [4.13.15a3](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.13.15a3) (2026-09-01)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.13.15a2...4.13.15a3)
-
-**Merged pull requests:**
-
-- Re-check is\_admin from the DB at the session-NAT boundary [\#281](https://github.com/JarbasHiveMind/HiveMind-core/pull/281) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [4.13.15a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.13.15a2) (2026-09-01)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.13.15a1...4.13.15a2)
 
-**Merged pull requests:**
-
-- Accept a remote 'default' session; admin connections skip NAT \(BRIDGE-1 §4.1\) [\#279](https://github.com/JarbasHiveMind/HiveMind-core/pull/279) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [4.13.15a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.13.15a1) (2026-08-31)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.13.14a1...4.13.15a1)
-
-**Merged pull requests:**
-
-- fix: translate session\_id to a per-connection Layer-1 id at the bridge [\#277](https://github.com/JarbasHiveMind/HiveMind-core/pull/277) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [4.13.14a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.13.14a1) (2026-08-31)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.13.13a1...4.13.14a1)
 
-**Merged pull requests:**
-
-- fix: evict flooding peer's own outstanding queries first [\#275](https://github.com/JarbasHiveMind/HiveMind-core/pull/275) ([JarbasAl](https://github.com/JarbasAl))
-
 ## [4.13.13a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.13.13a1) (2026-08-17)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.13.12a1...4.13.13a1)
-
-**Merged pull requests:**
-
-- fix: bind QUERY/CASCADE answer routing to a request the node saw \(MSG-1 §5.2\) [\#273](https://github.com/JarbasHiveMind/HiveMind-core/pull/273) ([JarbasAl](https://github.com/JarbasAl))
 
 ## [4.13.12a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.13.12a1) (2026-08-16)
 
@@ -509,15 +577,15 @@
 
 ## [4.11.1a3](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.11.1a3) (2026-08-03)
 
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.11.1a1...4.11.1a3)
-
-## [4.11.1a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.11.1a1) (2026-08-03)
-
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.11.1a2...4.11.1a1)
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.11.1a2...4.11.1a3)
 
 ## [4.11.1a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.11.1a2) (2026-08-03)
 
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.11.0a1...4.11.1a2)
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.11.1a1...4.11.1a2)
+
+## [4.11.1a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.11.1a1) (2026-08-03)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.11.0a1...4.11.1a1)
 
 ## [4.11.0a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.11.0a1) (2026-08-03)
 
