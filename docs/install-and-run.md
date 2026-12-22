@@ -32,7 +32,7 @@ hivemind_websocket_protocol:start_listener - INFO - ws listener started
 
 ## Steps
 
-1. Install the package. The hub needs Python 3.10 or later. Install with `--prerelease=allow`, because the package and its dependencies publish alpha releases.
+1. Install the package. The hub needs Python 3.11 or later. Install with `--prerelease=allow`, because the package and its dependencies publish alpha releases.
 
    ```bash
    uv pip install --prerelease=allow hivemind-core
