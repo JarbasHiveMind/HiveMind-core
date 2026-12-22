@@ -27,7 +27,7 @@ class FakeNoiseTransport:
         self._nonce = 0
         self._yield_after_encrypt = yield_after_encrypt
 
-    def send_message(self, payload, raw_send):
+    def send_message(self, payload, raw_send, first_chunk_size=None):
         # mirror NoiseTransport.send_message: the nonce is assigned AND the
         # frame reaches the wire under the same lock, so a whole message's
         # frames stay contiguous and strictly ordered even under contention

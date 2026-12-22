@@ -155,7 +155,7 @@ class TestMalformedFrameOnTheWire(unittest.TestCase):
         client.noise_transport.decrypt_frame.return_value = raw
         # echo the plaintext through raw_send so _sent() can inspect the reply
         client.noise_transport.send_message.side_effect = (
-            lambda payload, raw_send: raw_send(payload))
+            lambda payload, raw_send, **_: raw_send(payload))
         message = client.decode(b"noise-frame")  # must not raise
         protocol.handle_message(message, client)  # must not raise
         return client

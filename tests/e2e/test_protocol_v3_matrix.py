@@ -230,11 +230,11 @@ def test_replayed_v3_transport_message_is_rejected():
         captured = []
         original_send = client.noise_transport.send_message
 
-        def capturing_send(payload, raw_send):
+        def capturing_send(payload, raw_send, **kwargs):
             def wrap(frame):
                 captured.append(frame)
                 raw_send(frame)
-            original_send(payload, wrap)
+            original_send(payload, wrap, **kwargs)
 
         client.noise_transport.send_message = capturing_send
         client.emit(HiveMessage(

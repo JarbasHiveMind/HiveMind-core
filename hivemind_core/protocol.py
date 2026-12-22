@@ -35,7 +35,7 @@ from hivemind_bus_client.encryption import (SupportedEncodings, SupportedCiphers
                                             hybrid_decrypt, _norm_encoding)
 try:
     from hivemind_bus_client.noise import (NOISE_SUPPORTED, NOISE_PATTERNS, NOISE_SUITES,
-                                           NOISE_PATTERN_KK, NoiseTransport,
+                                           NOISE_PATTERN_KK, NoiseTransport, CHUNK_SIZE,
                                            NoiseHandshakeFailed, NoiseTransportFailed,
                                            build_prologue, noise_protocol_name,
                                            start_noise_handshake, derive_psk)
@@ -332,6 +332,10 @@ class HiveMindClientConnection:
     # source address, set by the network transport; keys the per-IP
     # handshake rate limit (None: no per-IP limit for this connection)
     ip: Optional[str] = None
+    # set by a network transport whose client fetches queued frames (HTTP):
+    # large messages then use as few frames as possible, because a bounded
+    # queue that drops one frame breaks the Noise session
+    polled: bool = False
 
     pub_key: Optional[str] = None  # TODO add field to database
 
@@ -590,7 +594,8 @@ class HiveMindClientConnection:
                 # send_message chunks an oversize payload across several Noise
                 # transport messages; a message that fits stays a single frame
                 self.noise_transport.send_message(
-                    payload, lambda b: self.send_msg(b, True))
+                    payload, lambda b: self.send_msg(b, True),
+                    first_chunk_size=CHUNK_SIZE if self.polled else None)
                 return
 
             # No v3 Noise session yet: only HELLO and HANDSHAKE are ever sent
