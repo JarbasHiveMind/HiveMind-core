@@ -305,20 +305,29 @@ def test_an_access_key_alone_asks_nothing_and_resumes_nothing(master, satellites
     a = satellites()
     peer = a.peer
     question = Question(a._connection)
-    intruder = type(a._connection)(
-        key=a.identity.access_key, name=a.identity.name,
-        send_msg=mock.Mock(), disconnect=mock.Mock(), hm_protocol=master.hm_protocol)
-    hello = HiveMessage(HiveMessageType.HELLO, {"session": {"session_id": "kitchen"}})
+    _ask(a, "before")
+    connection_type = type(a._connection)
 
-    master.hm_protocol.handle_message(hello, intruder)
+    def hello_with_the_access_key():
+        connection = connection_type(
+            key=a.identity.access_key, name=a.identity.name,
+            send_msg=mock.Mock(), disconnect=mock.Mock(),
+            hm_protocol=master.hm_protocol)
+        master.hm_protocol.handle_message(
+            HiveMessage(HiveMessageType.HELLO, {"session": {"session_id": "kitchen"}}),
+            connection)
+        return connection
+
+    while_connected = hello_with_the_access_key()
     assert question.timeouts == []
     assert master.hm_protocol.clients[peer] is a._connection
-    assert intruder.peer != peer
 
-    # the place of a client that is away is not free for it either
     a.disconnect()
-    master.hm_protocol.handle_message(hello, intruder)
-    assert peer not in master.hm_protocol.clients
+    while_away = hello_with_the_access_key()
+    _reply(master, _request(master, "before"), "for the satellite only")
+    for connection in (while_connected, while_away):
+        assert connection.peer != peer
+        connection.send_msg.assert_not_called()
 
 
 def test_a_client_revoked_during_the_question_does_not_resume(master, satellites):
