@@ -42,6 +42,10 @@ def _make_client(protocol):
     )
     client.name = "test-client"
     client.allowed_types = ["recognizer_loop:utterance"]
+    # an established Noise session that hands the plaintext to send_msg
+    client.noise_transport = MagicMock()
+    client.noise_transport.send_message.side_effect = (
+        lambda payload, raw_send, **_: raw_send(payload))
     return client
 
 
