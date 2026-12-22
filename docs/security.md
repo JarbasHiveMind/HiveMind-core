@@ -65,6 +65,17 @@ client Noise static key contradicts the pinned key. If this client was reinstall
 
 Run `reset-noise-pin` only when you know that the client changed. The pin is the check that stops a second device that has the credentials of the client.
 
+### Reconnects and second connections
+
+A client that comes back gets its former `peer` id and its former session. A reply that is ready after the return arrives, and so does a timer that was set before the drop. A reply that is ready while the client is away is lost. The server derives the session from the client row and its own key, so a restart of the server changes nothing. The client must send the same session id again: a client that picks a random one on each connection starts a new session.
+
+One live connection of a client holds this identity. When a second connection of the same client completes the handshake, the server asks the first one for a sign of life:
+
+- No answer in 3 seconds, or a closed connection: the server closes the first connection, and the second one takes its place. This is the usual case after a Wi-Fi drop, because the dead connection can stay open for a time.
+- An answer: a second program uses the same identity. Both connections stay, and the second one gets its own `peer` id and its own session until it closes.
+
+The messages of the second connection wait in order for the answer, and the other clients do not wait. The question needs a transport that can ask. Without one, the first connection counts as alive. An access key alone starts no question, because the handshake must prove the pinned key first.
+
 ### Handshake rate limit
 
 The rate limit is a defence against password guesses. The hub counts failed handshakes for each access key and for each source IP inside a sliding window. When a count reaches its limit, the hub refuses the next handshake from that key or that IP before it sends Noise message 2. The refusal lasts until the oldest failure leaves the window. A successful handshake does not reset a count.
@@ -98,7 +109,7 @@ flowchart TD
 1. **Session and frame.** A frame that the hub cannot read before the Noise session exists, or a frame in clear text, closes the connection.
 2. **Payload shape.** A wrapper message that does not hold a valid nested message gets a `hive.policy.denied` reply with code `malformed_payload`. The connection stays open.
 3. **Wrapper permissions.** The hub reads the permissions of the client from the database again, at most 5 seconds old. BROADCAST needs `is_admin` and `can_broadcast`. PROPAGATE and CASCADE need `can_propagate`. ESCALATE and QUERY need `can_escalate`. A client that sends a wrapper without the permission is disconnected with close code 4003.
-4. **Session mapping.** The hub maps the session id of a non-admin client into a namespace of that connection, so one client cannot write to the session of another or to the `default` session. A HELLO session whose `session_id` is absent, empty or not a string keeps the session id of the connection, so only a HELLO that names `default` reaches it.
+4. **Session mapping.** The hub maps the session id of a non-admin client into a namespace that no other live connection uses, so one client cannot write to the session of another or to the `default` session. A HELLO session whose `session_id` is absent, empty or not a string keeps the session id of the connection, so only a HELLO that names `default` reaches it.
 5. **Policy chain.** `MessageTypeACLPolicy`, then `DefaultSessionPolicy`, then the configured policies. A deny gets a `hive.policy.denied` reply. [Policies and ACLs](policies.md) explains the chain.
 
 When the policy chain allows a message, the transformers run and the hub sends the message to the agent. When the agent bus is not available, the client gets a `hive.policy.denied` reply with code `backend_unavailable`, and the message is lost.

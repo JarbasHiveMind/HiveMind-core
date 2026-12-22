@@ -35,6 +35,8 @@ def _client(key="access-key", pub_key="CLIENT-PEM"):
         peer="peer::sess",
         send=sent.append,
         sent=sent,
+        _closed=False,
+        _waiting=None,
     )
 
 

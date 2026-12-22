@@ -1,124 +1,151 @@
-"""Durable, identity-scoped Layer-1 session namespace (HIVEMIND-BRIDGE-1 §4).
+"""The durable session namespace of a client (HIVEMIND-BRIDGE-1 §4).
 
 A non-admin's declared session_id is NATted at the inbound boundary to
-``f"{namespace}:{declared_id}"``. If that namespace were the per-connection
-``conn_nonce`` (reminted on every reconnect), a satellite that dropped and
-reconnected would land in a different Layer-1 session, and a message replayed
-by the scheduler carrying the pre-drop session_id would become undeliverable.
+``f"{namespace}:{declared_id}"``. The one live connection that holds the
+durable identity of its client uses a namespace derived from the database row
+and the persistent public key of the node, so it survives a reconnect and a
+restart. Every other connection uses its own ``conn_nonce``.
 
-``HiveMindClientConnection.session_namespace`` fixes this: the namespace is
-derived from the DURABLE DB identity (client_id) plus the node's persistent
-node public key, so it survives a reconnect (new nonce, same client_id) and a
-node restart (the salt is the persistent node identity). The token IDENTIFIES,
-it does not AUTHENTICATE — it is derived from the durable identity, never the
-secret access key, and node-salted so it is not linkable across nodes.
+``tests/e2e/test_resume_one_live_connection_e2e.py`` runs the same rule over
+real handshakes.
 """
 from unittest.mock import MagicMock
 
+import pytest
+from hivemind_bus_client.message import HiveMessage, HiveMessageType
+from hivemind_plugin_manager.database import Client
 from ovos_bus_client.session import Session
 
 from hivemind_core.protocol import (HiveMindClientConnection,
                                     HiveMindListenerProtocol)
 
+PINNED = "pinned-noise-key"
 
-def _make_protocol():
+
+def _protocol(client_id=7, public_key="node-A", pin=PINNED):
     agent = MagicMock()
-    agent.bus = MagicMock()
-    agent.get_bus.return_value = agent.bus
-
     db = MagicMock()
+    db.get_client_by_api_key.return_value = Client(
+        client_id=client_id, api_key="access-key",
+        metadata={"noise_pubkey": pin} if pin else {})
+    protocol = HiveMindListenerProtocol(agent_protocol=agent, db=db)
+    protocol.identity = MagicMock(public_key=public_key)
+    return protocol
 
-    return HiveMindListenerProtocol(agent_protocol=agent, db=db)
 
-
-def _make_client(client_id, key="access-key", public_key="node-pubkey-A",
-                 db=True):
-    proto = _make_protocol()
+def _connect(protocol, noise_key=PINNED, session_id="kitchen"):
+    """A connection that sent HELLO after a handshake with ``noise_key``, or
+    before any handshake when it is None."""
     client = HiveMindClientConnection(
-        key=key,
-        send_msg=MagicMock(),
-        disconnect=MagicMock(),
-        hm_protocol=proto,
-        sess=Session(session_id="default"),
-    )
-    # Stub the node salt to a known value AFTER __post_init__ (which reads the
-    # real RSA key via identity_rsa_key); session_namespace reads only
-    # identity.public_key.
-    proto.identity.public_key = public_key
-    if db:
-        user = MagicMock()
-        user.client_id = client_id
-        proto.db.get_client_by_api_key.return_value = user
-    else:
-        # unauthenticated/edge: no reachable DB -> fallback to conn_nonce
-        proto.db = None
+        key="access-key", name="sat", send_msg=MagicMock(), disconnect=MagicMock(),
+        handshake=MagicMock(), hm_protocol=protocol)
+    if noise_key is not None:
+        client.noise_transport = MagicMock(remote_static_key=noise_key)
+    protocol.handle_hello_message(
+        HiveMessage(HiveMessageType.HELLO,
+                    {"session": Session(session_id).serialize()}), client)
     return client
 
 
-def test_session_namespace_survives_reconnect():
-    # A client with a stable DB client_id keeps the SAME namespace across a
-    # reconnect, even though conn_nonce is reminted. THIS IS THE FAIL-BEFORE
-    # CASE: with conn_nonce as the namespace, the two ids below would differ.
-    client = _make_client(client_id=42)
-    before = client.session_namespace
-    id_before = HiveMindListenerProtocol._layer1_session_id(
-        client, is_admin=False, declared_id="chat")
-
-    # simulate a reconnect: force a brand-new conn_nonce, same identity
-    old_nonce = client.conn_nonce
-    client._conn_nonce = ""
-    client.invalidate_user()
-    assert client.conn_nonce != old_nonce
-
-    after = client.session_namespace
-    id_after = HiveMindListenerProtocol._layer1_session_id(
-        client, is_admin=False, declared_id="chat")
-
-    assert before == after
-    assert id_before == id_after == f"{before}:chat"
+def _is_durable(client):
+    return client.session_namespace != client.conn_nonce
 
 
-def test_distinct_identities_get_distinct_namespaces():
-    a = _make_client(client_id=1)
-    b = _make_client(client_id=2)
-    assert a.session_namespace != b.session_namespace
+def test_namespace_survives_reconnect():
+    protocol = _protocol()
+    first = _connect(protocol)
+    protocol.handle_client_disconnected(first)
+    second = _connect(protocol)
+
+    assert _is_durable(second)
+    assert second.layer1_session_id == first.layer1_session_id
+    assert second.peer == first.peer
 
 
-def test_namespace_is_not_the_secret_key():
-    # The token must be derived from the durable identity, not the secret
-    # access key: changing the key (same client_id + salt) does not change
-    # the namespace, and the raw key never appears in the token.
-    base = _make_client(client_id=7, key="secret-one")
-    rotated = _make_client(client_id=7, key="secret-two")
-    assert base.session_namespace == rotated.session_namespace
-    assert "secret-one" not in base.session_namespace
-    assert "secret-two" not in rotated.session_namespace
+def test_namespace_survives_a_restart_and_is_not_linkable_across_nodes():
+    same_a, same_b = _connect(_protocol()), _connect(_protocol())
+    other_node = _connect(_protocol(public_key="node-B"))
+    other_client = _connect(_protocol(client_id=8))
+
+    assert same_a.session_namespace == same_b.session_namespace
+    assert len({c.session_namespace
+                for c in (same_a, other_node, other_client)}) == 3
 
 
-def test_namespace_is_node_salted_and_stable():
-    # Same client_id + same node salt -> same token across two separate
-    # connection objects; a different node salt -> different token (a session
-    # is not linkable across hubs).
-    same_node_1 = _make_client(client_id=9, public_key="node-A")
-    same_node_2 = _make_client(client_id=9, public_key="node-A")
-    other_node = _make_client(client_id=9, public_key="node-B")
+def test_namespace_does_not_carry_the_access_key():
+    assert "access-key" not in _connect(_protocol()).session_namespace
 
-    assert same_node_1.session_namespace == same_node_2.session_namespace
-    assert same_node_1.session_namespace != other_node.session_namespace
+
+@pytest.mark.parametrize("noise_key, pin", [
+    (None, PINNED),                 # HELLO in the clear, before the handshake
+    ("another-noise-key", PINNED),  # the pin changed after the handshake
+    (PINNED, None),                 # no pin is recorded
+    ("", None),                     # neither a key nor a pin
+])
+def test_an_unproven_key_gets_no_durable_identity(noise_key, pin):
+    protocol = _protocol(pin=pin)
+    client = _connect(protocol, noise_key=noise_key)
+
+    assert not _is_durable(client)
+    assert client.peer != "sat::kitchen"
+    assert protocol.clients == {client.peer: client}
+
+
+def test_a_hello_after_the_handshake_repairs_a_hello_before_it():
+    protocol = _protocol()
+    client = _connect(protocol, noise_key=None)
+    client.noise_transport = MagicMock(remote_static_key=PINNED)
+    protocol.handle_hello_message(
+        HiveMessage(HiveMessageType.HELLO, {"session": {"session_id": "kitchen"}}),
+        client)
+
+    assert _is_durable(client)
+    assert protocol.clients == {"sat::kitchen": client}
+
+
+def test_a_connection_that_sent_no_hello_is_private():
+    protocol = _protocol()
+    client = HiveMindClientConnection(
+        key="access-key", send_msg=MagicMock(), disconnect=MagicMock(),
+        handshake=MagicMock(), hm_protocol=protocol)
+    assert client.session_namespace == client.conn_nonce
+
+
+def test_an_unreachable_database_gives_a_private_session():
+    protocol = _protocol()
+    protocol.db.get_client_by_api_key.side_effect = ConnectionError("down")
+    client = _connect(protocol)
+
+    assert not _is_durable(client)
+    assert protocol.clients == {client.peer: client}
+
+
+def test_a_second_live_connection_with_another_session_name_is_private():
+    """One message can declare the session name of the other connection."""
+    protocol = _protocol()
+    first = _connect(protocol, session_id="kitchen")
+    second = _connect(protocol, session_id="livingroom")
+
+    assert (protocol._layer1_session_id(first, False, "shared-name")
+            != protocol._layer1_session_id(second, False, "shared-name"))
+
+
+def test_a_closing_connection_does_not_remove_its_successor():
+    """The successor can arrive on another thread while the old connection
+    is being torn down; the disconnect callback is that moment."""
+    protocol = _protocol()
+    first = _connect(protocol)
+    successor = []
+    protocol.callbacks.on_disconnect = \
+        lambda _: successor.append(_connect(protocol))
+
+    protocol.handle_client_disconnected(first)
+
+    assert protocol.clients == {"sat::kitchen": successor[0]}
+    assert _is_durable(successor[0])
 
 
 def test_admin_branch_unchanged():
-    client = _make_client(client_id=5)
-    sid = HiveMindListenerProtocol._layer1_session_id(
-        client, is_admin=True, declared_id="default")
-    assert sid == "default"
-
-
-def test_fallback_to_conn_nonce_without_db():
-    # An unauthenticated/edge client with no DB falls back to conn_nonce
-    # instead of crashing.
-    client = _make_client(client_id=None, db=False)
-    assert client.session_namespace == client.conn_nonce
-    sid = HiveMindListenerProtocol._layer1_session_id(
-        client, is_admin=False, declared_id="x")
-    assert sid == f"{client.conn_nonce}:x"
+    client = _connect(_protocol())
+    assert HiveMindListenerProtocol._layer1_session_id(
+        client, is_admin=True, declared_id="default") == "default"
