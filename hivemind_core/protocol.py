@@ -3309,7 +3309,8 @@ class HiveMindListenerProtocol:
                       f"flood_id={self._flood_id(message)} (MSG-1 §4)")
             return
         if self._over_hop_ceiling(message):
-            self._log_master_relay_ceiling_refusal(message.msg_type, message)
+            self._log_master_relay_ceiling_refusal(
+                HiveMessageType(message.msg_type).name, message)
             return
         self._append_self_hop(message)
         plaintext = message.serialize()

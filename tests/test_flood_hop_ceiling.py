@@ -161,7 +161,7 @@ def test_the_first_master_relay_refusal_is_logged_at_info(caplog):
 
     info_records = [r for r in caplog.records if r.levelname == "INFO"]
     assert len(info_records) == 1
-    assert "PROPAGATE" in info_records[0].message
+    assert "not relaying PROPAGATE from" in info_records[0].message
 
 
 def test_a_second_master_relay_refusal_stays_at_debug(caplog):
