@@ -1,5 +1,17 @@
 # Changelog
 
+## [5.4.1a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.1a1) (2026-12-22)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.0a1...5.4.1a1)
+
+**Merged pull requests:**
+
+- fix: send full-size Noise chunks to a polled client [\#429](https://github.com/JarbasHiveMind/HiveMind-core/pull/429) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [5.4.0a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.0a1) (2026-12-22)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.17a3...5.4.0a1)
+
 ## [5.3.17a3](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.17a3) (2026-12-22)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.17a2...5.3.17a3)
