@@ -7,19 +7,20 @@ is encrypted and the enforcement paths are:
   rejected and the client dropped. HELLO/HANDSHAKE are always accepted in the
   clear (they precede the Noise session). A frame decrypted by the Noise
   transport is accepted.
-- INTERCOM origin authentication (§5): signatures are verified against a
+- INTERCOM origin authentication (CRYPTO-1 §4): signatures are verified against a
   TOFU-pinned public key (pin source = the pubkey presented in HELLO); a
   forged/mismatched signature after pinning is rejected; when no pubkey was
   ever presented, or no signature is carried, the origin cannot be
   authenticated and the message is rejected (fail closed). A rejected
   INTERCOM is dropped at this node: it is not relayed to peers and not
   escalated to the upstream master.
-- Noise handshake abort (§3.4.3): every fatal handshake failure closes 1008,
+- Noise handshake abort (CRYPTO-1 §3.3): every fatal handshake failure closes 1008,
   so a client retrying on a non-1008 close cannot spin forever on a wrong
   PSK, tampered negotiation, or a pinned-key contradiction.
 """
 
-import os
+import tempfile
+from pathlib import Path
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -33,6 +34,20 @@ from hivemind_bus_client import HiveMessage, HiveMessageType
 from hivemind_core.protocol import (HiveMindClientConnection,
                                     HiveMindListenerProtocol,
                                     UnencryptedMessageError)
+
+
+def _write_key(case, privkey_pem):
+    """Write *privkey_pem* into a directory this test case owns, and return it.
+
+    The directory is a ``TemporaryDirectory`` removed by ``addCleanup``, so the
+    key file is deleted on a pass, on a failure and when ``setUp`` raises, and
+    nothing is left in the shared tmp.
+    """
+    keydir = tempfile.TemporaryDirectory()
+    case.addCleanup(keydir.cleanup)
+    keyfile = Path(keydir.name) / "node.pem"
+    keyfile.write_text(privkey_pem)
+    return str(keyfile)
 
 
 def _make_protocol():
@@ -112,18 +127,10 @@ class TestIntercomSignatureVerification(unittest.TestCase):
 
     def setUp(self):
         self.proto = _make_protocol()
-        import tempfile
-        self._priv_file = tempfile.NamedTemporaryFile(
-            "w", suffix=".pem", delete=False)
-        self._priv_file.write(self.server_priv)
-        self._priv_file.close()
         self.proto.identity = MagicMock()
-        self.proto.identity.private_key = self._priv_file.name
+        self.proto.identity.private_key = _write_key(self, self.server_priv)
         self.proto.identity.public_key = self.server_pub
         self.client = _make_client(self.proto)
-
-    def tearDown(self):
-        os.unlink(self._priv_file.name)
 
     def _intercom(self, sign_key):
         inner = HiveMessage(HiveMessageType.SHARED_BUS,
@@ -160,7 +167,7 @@ class TestIntercomSignatureVerification(unittest.TestCase):
 
     def test_no_pubkey_rejects_unverifiable_origin(self):
         # peer never presented a pubkey: origin cannot be authenticated,
-        # fail closed and drop rather than dispatch unverified (CRYPTO-1 §5)
+        # fail closed and drop rather than dispatch unverified (CRYPTO-1 §4)
         self.client.pub_key = None
         with patch("hivemind_core.protocol.LOG") as mock_log:
             assert self.proto.handle_intercom_message(
@@ -178,6 +185,69 @@ class TestIntercomSignatureVerification(unittest.TestCase):
             assert self.proto.handle_intercom_message(frame, self.client) is True
         assert mock_log.warning.called
         assert "no signature" in mock_log.warning.call_args[0][0]
+
+    def test_pin_survives_a_listener_restart(self):
+        """CRYPTO-1 §4: the pin belongs to the access credential, not to the
+        listener process. A second protocol instance over the same client
+        database must see the first instance's pin, and a HELLO presenting a
+        different key after the restart must not seize it."""
+        db_user = self.proto.db.get_client_by_api_key.return_value
+        db_user.metadata = {}
+        self.client.is_admin = True
+        self.proto.handle_hello_message(
+            HiveMessage(HiveMessageType.HELLO, payload={"pubkey": self.client_pub}),
+            self.client)
+        assert db_user.metadata["intercom_pubkey"] == self.client_pub
+        self.proto.db.update_item.assert_called_with(db_user)
+
+        restarted = _make_protocol()
+        restarted.db.get_client_by_api_key.return_value = db_user
+        restarted.identity = self.proto.identity
+        client = _make_client(restarted)
+        client.is_admin = True
+        assert "test-key" not in restarted.trusted_pubkeys
+        restarted.handle_hello_message(
+            HiveMessage(HiveMessageType.HELLO, payload={"pubkey": self.forger_pub}),
+            client)
+        assert restarted.trusted_pubkeys["test-key"] == self.client_pub
+        assert db_user.metadata["intercom_pubkey"] == self.client_pub
+        restarted.handle_client_shared_bus = MagicMock()
+        assert restarted.handle_intercom_message(
+            self._intercom(self.forger_priv), client) is True
+        restarted.handle_client_shared_bus.assert_not_called()
+
+    def test_a_failed_pin_lookup_pins_nothing_and_refuses_intercom(self):
+        """A database outage must not be read as "no pin yet": a peer holding
+        the credential could otherwise seize the pin with its own key. The
+        HELLO pins nothing and the forger's INTERCOM is dropped."""
+        self.proto.db.get_client_by_api_key.side_effect = OSError("db down")
+        self.client.is_admin = True
+        with patch("hivemind_core.protocol.LOG") as mock_log:
+            self.proto.handle_hello_message(
+                HiveMessage(HiveMessageType.HELLO, payload={"pubkey": self.forger_pub}),
+                self.client)
+        assert "test-key" not in self.proto.trusted_pubkeys
+        assert mock_log.error.called
+        self.proto.handle_client_shared_bus = MagicMock()
+        assert self.proto.handle_intercom_message(
+            self._intercom(self.forger_priv), self.client) is True
+        self.proto.handle_client_shared_bus.assert_not_called()
+        assert "test-key" not in self.proto.trusted_pubkeys
+
+    def test_a_failed_pin_write_leaves_no_pin_in_memory(self):
+        """A pin that did not reach the database is no pin: memory must not
+        say otherwise, and the failure is reported."""
+        db_user = self.proto.db.get_client_by_api_key.return_value
+        db_user.metadata = {}
+        self.proto.db.update_item.side_effect = OSError("disk full")
+        self.client.is_admin = True
+        with patch("hivemind_core.protocol.LOG") as mock_log:
+            self.proto.handle_hello_message(
+                HiveMessage(HiveMessageType.HELLO, payload={"pubkey": self.client_pub}),
+                self.client)
+        assert "test-key" not in self.proto.trusted_pubkeys
+        assert mock_log.error.called
+        assert "persist" in mock_log.error.call_args[0][0]
 
     def test_hello_pins_pubkey_and_keeps_first_pin(self):
         hello = HiveMessage(HiveMessageType.HELLO,
@@ -209,14 +279,9 @@ class TestRejectedIntercomIsNotRelayed(unittest.TestCase):
         cls.forger_pub, cls.forger_priv = create_RSA_key()
 
     def setUp(self):
-        import tempfile
         self.proto = _make_protocol()
-        self._priv_file = tempfile.NamedTemporaryFile(
-            "w", suffix=".pem", delete=False)
-        self._priv_file.write(self.server_priv)
-        self._priv_file.close()
         self.proto.identity = MagicMock()
-        self.proto.identity.private_key = self._priv_file.name
+        self.proto.identity.private_key = _write_key(self, self.server_priv)
         self.proto.identity.public_key = self.server_pub
         self.proto._upstream_hm = MagicMock()
 
@@ -226,9 +291,6 @@ class TestRejectedIntercomIsNotRelayed(unittest.TestCase):
 
         self.peer = MagicMock()
         self.proto.clients["peer-1"] = self.peer
-
-    def tearDown(self):
-        os.unlink(self._priv_file.name)
 
     def _forged_intercom(self):
         inner = HiveMessage(HiveMessageType.SHARED_BUS,

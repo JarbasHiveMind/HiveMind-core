@@ -1,19 +1,22 @@
 # hivemind-core
 # Copyright (C) 2026 Casimiro Ferreira
 # SPDX-License-Identifier: Apache-2.0
+import asyncio
 import copy
 import dataclasses
 import hashlib
+import inspect
 import json
 import logging
 import os
 import threading
 import time
 import uuid
-from collections import OrderedDict
+from collections import OrderedDict, deque
+from concurrent.futures import Future as ConcurrentFuture, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from enum import Enum, IntEnum
-from typing import Union, List, Dict, Optional, Callable, Literal
+from typing import ClassVar, Union, List, Dict, Optional, Callable, Literal, Tuple
 
 import pybase64
 from ovos_bus_client import MessageBusClient
@@ -79,6 +82,11 @@ from poorman_handshake import HandShake, PasswordHandShake
 from poorman_handshake.asymmetric.utils import decrypt_RSA, load_RSA_key, verify_RSA
 from Cryptodome.PublicKey import RSA
 
+#: The utterance entry-point topic (OVOS-PIPELINE-1 §9.1) and the legacy name
+#: older satellites still send. The hub forwards the topic unchanged and treats
+#: both as an utterance for transformers and QUERY/CASCADE extraction.
+UTTERANCE_TOPICS = frozenset({"ovos.utterance.handle", "recognizer_loop:utterance"})
+
 #: Stdlib logger used ONLY in ``HiveMindClientConnection.send()``'s per-peer hot
 #: path. ``ovos_utils.log.LOG.debug`` is a classmethod that calls
 #: ``inspect.stack()`` before checking the log level, so a *suppressed* call
@@ -102,6 +110,10 @@ WRAPPER_TYPES = (HiveMessageType.PROPAGATE, HiveMessageType.BROADCAST,
                  HiveMessageType.ESCALATE, HiveMessageType.QUERY,
                  HiveMessageType.CASCADE)
 
+
+
+class IntercomPinUnavailable(RuntimeError):
+    """The INTERCOM pin store could not be read or written; callers fail closed."""
 
 class ProtocolVersion(IntEnum):
     ZERO = 0  # json only, no handshake, no binary
@@ -143,6 +155,63 @@ OUTSTANDING_QUERY_TTL = 300.0
 # bound, so a flood of unique query_ids cannot grow the store without limit.
 OUTSTANDING_QUERY_MAX = 256
 
+# Close code for an origination-permission kick (HIVEMIND-NODE-1 §4).
+#
+# It is NOT 1008. The fleet's own client reserves 1008 for a refused identity:
+# hivemind_bus_client.client tests the CODE alone, latches ``_auth_rejected``,
+# emits ``auth_rejected`` and stops reconnecting, telling the operator to check
+# an access key that is correct. A kicked satellite is correctly registered and
+# must be free to reconnect and keep doing what it IS allowed to do.
+#
+# The HIVEMIND specifications name no close codes at all, so this is an
+# application code from the private-use range of RFC 6455 §7.4.2 (4000-4999),
+# which no other party assigns. Recording it in HIVEMIND-NODE-1 is tracked on
+# the architecture lane.
+POLICY_KICK_CLOSE_CODE = 4003
+
+
+def _handshake_failure_text(exc: BaseException) -> str:
+    """Name the exception even when it carries no message.
+
+    ``f"handshake failure: {e}"`` renders an exception constructed with no
+    arguments as the empty string, so the node log and the client's close
+    reason both read "handshake failure: " and name nothing at all. The
+    nightly burst in hivemind-test-harness produced exactly that, and the
+    run log could not say which failure it was.
+    """
+    text = str(exc).strip()
+    name = type(exc).__name__
+    return f"{name}: {text}" if text else name
+
+
+def close_connection(client, code: int, reason: str) -> None:
+    """Close *client* with a code, on a transport that may not take one.
+
+    Every transport in this repository builds the connection with
+    ``disconnect(code=1000, reason="")``, but ``hivemind-email`` builds it with
+    ``def _disconnect() -> None``. Passing a code there raises ``TypeError``
+    out of the handler and into the transport, and the client is then never
+    disconnected at all: the kick stops kicking on that transport.
+
+    The signature is read rather than the call being wrapped in
+    ``except TypeError``, so a ``TypeError`` raised *inside* a transport's own
+    disconnect still propagates instead of being read as "takes no code".
+    """
+    try:
+        signature = inspect.signature(client.disconnect)
+    except (TypeError, ValueError):
+        # a builtin or a C callable: try the coded call and let it speak
+        client.disconnect(code, reason)
+        return
+    try:
+        signature.bind(code, reason)
+    except TypeError:
+        LOG.debug("transport disconnect takes no close code; closing without "
+                  "one (code %s was meant)", code)
+        client.disconnect()
+        return
+    client.disconnect(code, reason)
+
 
 def _non_negative_float(value, default: float) -> float:
     try:
@@ -152,14 +221,100 @@ def _non_negative_float(value, default: float) -> float:
     return parsed if parsed >= 0 else default
 
 
+def _failure_limit(cfg: dict, name: str, default: int) -> int:
+    value = cfg.get(name, default)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"server config '{name}' must be a non-negative int, got {value!r}")
+    return value
+
+
+class HandshakeFailureLimiter:
+    """Counts failed handshakes per identity in a sliding window.
+
+    An identity with ``limit`` failures inside the last ``window`` seconds is
+    blocked until the oldest of them leaves the window (CRYPTO-1 §3.4).
+    """
+
+    MAX_IDENTITIES = 4096
+
+    def __init__(self, limit: int, window: float):
+        self.limit = limit
+        self.window = window
+        self._failures: "OrderedDict[str, deque]" = OrderedDict()
+        self._lock = threading.Lock()
+
+    def _live(self, ident: str, now: float) -> Optional[deque]:
+        times = self._failures.get(ident)
+        if times is None:
+            return None
+        while times and now - times[0] >= self.window:
+            times.popleft()
+        if not times:
+            del self._failures[ident]
+            return None
+        return times
+
+    def blocked(self, ident: Optional[str]) -> bool:
+        if ident is None or self.limit <= 0:
+            return False
+        with self._lock:
+            times = self._live(ident, time.monotonic())
+            return times is not None and len(times) >= self.limit
+
+    def record(self, ident: Optional[str]) -> None:
+        if ident is None or self.limit <= 0:
+            return
+        now = time.monotonic()
+        with self._lock:
+            times = self._live(ident, now)
+            if times is None:
+                times = self._failures[ident] = deque(maxlen=self.limit)
+                while len(self._failures) > self.MAX_IDENTITIES:
+                    self._failures.popitem(last=False)
+            times.append(now)
+
+
 class UnencryptedMessageError(ValueError):
     """Raised when a cleartext frame arrives that is not part of key exchange.
 
     Only HELLO and HANDSHAKE messages may travel unencrypted (they precede the
     v3 Noise session); any other cleartext frame is rejected and the client
-    disconnected (HIVEMIND-CRYPTO-1 §4). A v3 Noise session is always
+    disconnected (HIVEMIND-CRYPTO-1 §3.5). A v3 Noise session is always
     encrypted, so this only ever fires before the handshake completes.
     """
+
+
+class MalformedFrameError(ValueError):
+    """Raised when a frame that cannot be read as a HiveMessage closes the
+    connection: a malformed HELLO or HANDSHAKE, or any unreadable frame that
+    arrives before the v3 Noise session exists (HIVEMIND-MSG-1 §4).
+
+    An unreadable frame on an established session never raises this: it is
+    dropped and the connection stays up (HIVEMIND-MSG-1 §3).
+    """
+
+
+def _binary_type_code(frame: bytes) -> Optional[int]:
+    """The 5-bit message-type code in a binary frame's header (WIRE-1 §4.1),
+    or None when the header is too short to hold one."""
+    bits = format(int.from_bytes(frame, "big"), f"0{len(frame) * 8}b")
+    start = bits.find("1")
+    if start < 0:
+        return None
+    pos = start + 2  # the leading 1, then the version flag
+    if bits[start + 1:pos] == "1":
+        pos += 8
+    return int(bits[pos:pos + 5], 2) if len(bits) >= pos + 5 else None
+
+
+#: the two message types that travel in the clear, before the Noise session
+_KEY_EXCHANGE_TYPES = (HiveMessageType.HELLO, HiveMessageType.HANDSHAKE)
+
+#: the codes WIRE-1 assigns to HELLO and HANDSHAKE, read off frames the
+#: serializer builds so they are never restated here
+_BINARY_HANDSHAKE_CODES = frozenset(
+    _binary_type_code(get_bitstring(t, {}).tobytes())
+    for t in _KEY_EXCHANGE_TYPES)
 
 
 @dataclass
@@ -174,6 +329,9 @@ class HiveMindClientConnection:
     node_type: HiveMindNodeType = HiveMindNodeType.CANDIDATE_NODE
     handshake: Optional[HandShake] = None
     pswd_handshake: Optional[PasswordHandShake] = None
+    # source address, set by the network transport; keys the per-IP
+    # handshake rate limit (None: no per-IP limit for this connection)
+    ip: Optional[str] = None
 
     pub_key: Optional[str] = None  # TODO add field to database
 
@@ -202,6 +360,22 @@ class HiveMindClientConnection:
     # dropped (only HELLO/HANDSHAKE ever travel before it exists).
     noise_handshake: Optional[object] = field(default=None, repr=False)
     noise_transport: Optional[NoiseTransport] = field(default=None, repr=False)
+    # Noise message 1 is parked while this connection's pre-shared key is
+    # derived off the IOLoop; a second HANDSHAKE frame meanwhile is rejected
+    noise_psk_pending: bool = field(default=False, init=False, repr=False)
+    # set once this connection's rejection is in the listener's
+    # recent_rejections ring, so a later hook does not record it twice
+    rejection_recorded: bool = field(default=False, init=False, repr=False)
+    # origination-permission kicks already recorded for this connection. A
+    # kick is recorded even when the connection carries a rejection already,
+    # so this set, not ``rejection_recorded``, is what stops one connection
+    # repeating the same violation into the ring.
+    kick_reasons_recorded: set = field(default_factory=set, init=False,
+                                       repr=False)
+    # set once this connection is being torn down (a handshake abort, the
+    # transport reporting the peer gone) so work parked on it, a PSK
+    # derivation in flight, knows not to resume it
+    disconnected: bool = field(default=False, init=False, repr=False)
     # exact payloads of the cleartext HELLO + parameter HANDSHAKE sent to this
     # client, retained for Noise prologue binding (CRYPTO-1 §3.3)
     _hello_payload: Optional[dict] = field(default=None, init=False, repr=False)
@@ -262,16 +436,16 @@ class HiveMindClientConnection:
         scheduler-replayed message carrying that old session_id remains
         deliverable.
 
-        The token is ``sha256(f"{hub_salt}:{client_id}")[:16]`` where
+        The token is ``sha256(f"{node_salt}:{client_id}")[:16]`` where
         ``client_id`` is the durable DB row id (via :meth:`resolve_user`,
-        which already caches with a TTL) and ``hub_salt`` is the hub's
-        persistent node public key (:attr:`NodeIdentity.public_key`, the
+        which already caches with a TTL) and ``node_salt`` is the node's
+        persistent public key (:attr:`NodeIdentity.public_key`, the
         same identity the node persists on disk), so the namespace also
-        survives a HUB restart. The token IDENTIFIES, it does not
+        survives a node restart. The token IDENTIFIES, it does not
         AUTHENTICATE: possession grants nothing and admission still runs
         the ACL. It is derived from the durable client identity, NOT the
         secret access key (session_ids are visible to every bus observer),
-        and hub-salted so the same client is not linkable across hubs. The
+        and node-salted so the same client is not linkable across nodes. The
         salt also hides the small integer client_id, so the token is not
         enumerable.
 
@@ -294,9 +468,9 @@ class HiveMindClientConnection:
                       "falling back to per-connection nonce")
             return self.conn_nonce
         identity = getattr(getattr(self, "hm_protocol", None), "identity", None)
-        hub_salt = getattr(identity, "public_key", None) or ""
+        node_salt = getattr(identity, "public_key", None) or ""
         return hashlib.sha256(
-            f"{hub_salt}:{client_id}".encode()).hexdigest()[:16]
+            f"{node_salt}:{client_id}".encode()).hexdigest()[:16]
 
     @property
     def layer1_session_id(self) -> str:
@@ -344,14 +518,10 @@ class HiveMindClientConnection:
         self._resolved_user_ts = 0.0
 
     def __post_init__(self):
-        # Reuse the node's already-imported RSA key (loaded once in
-        # HiveMindListenerProtocol.__post_init__) instead of re-reading and
-        # re-validating the PEM file on every connection — PyCryptodome's
-        # validation of a 2048-bit key measured 35-58ms, and it used to run
-        # inline on the IOLoop thread serving every connected client. Only
-        # the immutable ``private_key`` is shared; the HandShake instance
-        # itself is fresh per connection, since ``target_key``/``secret``
-        # hold per-peer session state that must never leak between clients.
+        # Share the node's imported RSA key: PEM validation costs 35-58 ms
+        # on the IOLoop thread. Only the immutable ``private_key`` is shared;
+        # ``target_key``/``secret`` are per-peer state, so the HandShake
+        # instance is fresh per connection.
         if not self.handshake:
             self.handshake = HandShake.__new__(HandShake)
             self.handshake.private_key = self.hm_protocol.identity_rsa_key
@@ -416,7 +586,7 @@ class HiveMindClientConnection:
 
             if self.noise_transport is not None:
                 # protocol v3: every message (HELLO/HANDSHAKE included) is a Noise
-                # transport message — there is no cleartext v3 session (§3.4.5)
+                # transport message — there is no cleartext v3 session (CRYPTO-1 §3.5)
                 if binarize:
                     payload = get_bitstring(hive_type=message.msg_type,
                                             payload=message.payload,
@@ -484,13 +654,20 @@ class HiveMindClientConnection:
         """
         return True
 
+    def _reject(self, code: int, reason: str, reason_code: str):
+        """Record ``reason_code`` on the listener, then close with code and reason."""
+        if self.hm_protocol is not None:
+            self.hm_protocol.record_rejection(self, code, reason_code)
+        close_connection(self, code, reason)
+
     def decode(self, payload: str) -> Optional[HiveMessage]:
         encrypted = False
         if self.noise_transport is not None:
             # protocol v3 session: only valid Noise transport messages are
             # accepted; tampering/replay/reordering fails AEAD and is fatal
             if not isinstance(payload, bytes):
-                self.disconnect(1008, "non-Noise message received on a protocol v3 session")
+                self._reject(1008, "non-Noise message received on a protocol v3 session",
+                             "non_noise_frame")
                 raise NoiseTransportFailed(
                     "non-Noise message received on a protocol v3 session")
             try:
@@ -499,8 +676,15 @@ class HiveMindClientConnection:
                 LOG.error(f"rejecting invalid Noise transport message from "
                           f"{self.peer} (tampered, replayed or out-of-order), "
                           "disconnecting")
-                self.disconnect(1008, "invalid Noise transport message (tampered, replayed or out-of-order)")
+                self._reject(1008, "invalid Noise transport message (tampered, replayed or out-of-order)",
+                             "invalid_noise_frame")
                 raise
+            except UnicodeDecodeError as e:
+                # authenticated, but its JSON body is not UTF-8: unreadable
+                # on an established session, so dropped (HIVEMIND-MSG-1 §3)
+                LOG.warning(f"dropping malformed wire frame from {self.peer}: "
+                            f"{type(e).__name__} (HIVEMIND-MSG-1 §3)")
+                return None
             if payload is None:
                 # an in-progress multi-frame message: this chunk was buffered
                 # for reassembly, so there is no HiveMessage yet. Callers must
@@ -509,12 +693,53 @@ class HiveMindClientConnection:
             # a decoded Noise transport frame is authenticated + encrypted
             encrypted = True
 
-        if isinstance(payload, bytes):
-            message = decode_bitstring(payload)
-        else:
-            if isinstance(payload, str):
-                payload = json.loads(payload)
-            message = HiveMessage(**payload)
+        # Every exception the parse can raise is a ValueError, a TypeError or,
+        # for JSON nested deeper than the interpreter's recursion limit, a
+        # RecursionError: json.loads, the binary decoder, an unknown msg_type,
+        # an absent msg_type, and a payload the HiveMessage constructor
+        # refuses.
+        frame = payload
+        try:
+            if isinstance(frame, bytes):
+                message = decode_bitstring(frame)
+            else:
+                if isinstance(frame, str):
+                    frame = json.loads(frame)
+                if not isinstance(frame, dict):
+                    raise MalformedFrameError(
+                        f"a wire frame must be a JSON object, got "
+                        f"{type(frame).__name__} (HIVEMIND-MSG-1 §2)")
+                if (frame.get("msg_type") in _KEY_EXCHANGE_TYPES
+                        and not isinstance(frame.get("payload"), dict)):
+                    # The constructor would substitute {} for null, and the
+                    # payload bytes of these two are bound into the Noise
+                    # prologue, so the check reads the frame itself.
+                    raise MalformedFrameError(
+                        f"{frame['msg_type']} payload must be a JSON object "
+                        f"(HIVEMIND-MSG-1 §4)")
+                message = HiveMessage(**frame)
+        except (ValueError, TypeError, RecursionError) as e:
+            if isinstance(frame, bytes):
+                handshake_frame = (_binary_type_code(frame)
+                                   in _BINARY_HANDSHAKE_CODES)
+            else:
+                handshake_frame = (isinstance(frame, dict)
+                                   and frame.get("msg_type")
+                                   in _KEY_EXCHANGE_TYPES)
+            if self.noise_transport is None or handshake_frame:
+                # A malformed HELLO or HANDSHAKE closes the connection, and so
+                # does any unreadable frame before the Noise session exists:
+                # there is no session yet to keep.
+                LOG.warning(f"rejecting malformed wire frame from {self.peer}: "
+                            f"{type(e).__name__} (HIVEMIND-MSG-1 §4)")
+                self._reject(1008, "malformed frame", "malformed_frame")
+                raise MalformedFrameError(
+                    f"malformed frame: {type(e).__name__}") from e
+            # Never log the frame: it can carry a user's speech or a
+            # credential. The exception class and the peer are enough.
+            LOG.warning(f"dropping malformed wire frame from {self.peer}: "
+                        f"{type(e).__name__} (HIVEMIND-MSG-1 §3)")
+            return None
 
         # HIVEMIND-CRYPTO-1 §3.5 - when the server requires crypto, drop any
         # cleartext frame that is not part of key establishment. HELLO and
@@ -522,30 +747,19 @@ class HiveMindClientConnection:
         # session key); everything else is rejected and the client dropped.
         if (not encrypted
                 and self.crypto_required
-                and message.msg_type not in (HiveMessageType.HELLO,
-                                             HiveMessageType.HANDSHAKE)):
+                and message.msg_type not in _KEY_EXCHANGE_TYPES):
             LOG.error(f"Dropping unencrypted {message.msg_type} message from "
                       f"{self.peer}: server requires crypto")
-            self.disconnect(1008, "unencrypted message rejected: crypto is required")
+            self._reject(1008, "unencrypted message rejected: crypto is required",
+                         "unencrypted_frame")
             raise UnencryptedMessageError(
                 f"unencrypted {message.msg_type} message rejected: "
                 f"crypto is required")
         return message
 
     def authorize(self, message: Message) -> bool:
-        """Subclass override hook — return False to short-circuit bus
-        injection without going through the policy chain.
-
-        The allowed_types whitelist that used to live here moved to
-        MessageTypeACLPolicy in hivemind_core/policy.py (see #85). Kept as a
-        default-True stub so subclasses overriding it for ad-hoc
-        admission gates continue to work.
-        """
-        # legacy hooks: subclasses may still want to plug intent / skill
-        # decisions here outside the policy chain
-        # for OVOS agent this is passed in Session and ignored during match
-        # adding it here allows blocking the utterance completely instead
-        # or adding a callback for specific agents to decide how to handle
+        """Subclass hook: return False to drop bus injection without the
+        policy chain. Message-type ACLs live in ``MessageTypeACLPolicy``."""
         return True
 
 
@@ -597,6 +811,41 @@ class CascadeCollector:
         return resp
 
 
+class _DaemonWorkerPool:
+    """Runs submitted jobs on daemon threads, at most ``workers`` at a time.
+
+    A job that waits for a worker blocks on a semaphore and is dropped, never
+    run, once the pool is shut down. The threads are daemons because a job can
+    wait on a backend stream that never ends, and such a job must not hold the
+    process open at exit, which the threads of a ``ThreadPoolExecutor`` do.
+    """
+
+    def __init__(self, workers: int, name: str):
+        self._slots = threading.Semaphore(workers)
+        self._name = name
+        self._closed = threading.Event()
+
+    def submit(self, fn: Callable[[], None]) -> None:
+        if self._closed.is_set():
+            raise RuntimeError("cannot schedule new jobs after shutdown")
+        threading.Thread(target=self._run, args=(fn,), name=self._name,
+                         daemon=True).start()
+
+    def _run(self, fn: Callable[[], None]) -> None:
+        with self._slots:
+            if not self._closed.is_set():
+                fn()
+
+    def shutdown(self, wait: bool = True, cancel_futures: bool = False) -> None:
+        """Refuse new jobs and drop the ones still waiting for a worker.
+        Running jobs are not interrupted, and never waited for.
+
+        The extra release wakes one waiter. It sees the closed flag, drops its
+        job, and its own release wakes the next, in arrival order."""
+        self._closed.set()
+        self._slots.release()
+
+
 @dataclass
 class HiveMindListenerProtocol:
     agent_protocol: Optional[AgentProtocol] = None
@@ -606,7 +855,8 @@ class HiveMindListenerProtocol:
     # ``_node_id`` (the node public key) for provenance and addressing.
     peer: str = "master:0.0.0.0"
 
-    identity: NodeIdentity = dataclasses.field(default_factory=NodeIdentity)
+    identity: NodeIdentity = dataclasses.field(
+        default_factory=lambda: NodeIdentity(app_name="hivemind-core"))
     db: ClientDatabase = dataclasses.field(default_factory=ClientDatabase)
     callbacks: ClientCallbacks = dataclasses.field(default_factory=ClientCallbacks)
 
@@ -638,7 +888,7 @@ class HiveMindListenerProtocol:
     # class-level default without every node sharing one, so the default is
     # None and the property builds one per instance on first access.
     _forwarded_flood_cache: Optional[FloodIdCache] = field(default=None, init=False, repr=False)
-    # Backing field for ``trusted_pubkeys``. handle_client_disconnected now
+    # Backing field for ``trusted_pubkeys``. handle_client_disconnected
     # sweeps the TOFU pin store on every disconnect, so a bypass-built
     # fixture reaches it too.
     _trusted_pubkeys: Optional[dict] = field(default=None, init=False, repr=False)
@@ -699,6 +949,53 @@ class HiveMindListenerProtocol:
     shared_bus_callback = None  # passive sharing of slave device bus (info)
     _upstream_hm = None  # HiveMessageBusClient to the upstream master when this node relays
     cascade_select_callback = None  # (query_id, [CascadeResponse]) -> Optional[Message]; CASCADE disambiguation
+    # failed-handshake limiters, built from config in __post_init__; a
+    # bypass-built instance gets these disabled class defaults
+    _key_failures = HandshakeFailureLimiter(0, 60.0)
+    _ip_failures = HandshakeFailureLimiter(0, 60.0)
+    # size of the recent_rejections ring the node's own operator reads
+    rejection_history_size = 100
+    # A kick of an ADMITTED client is kept in its own ring of the same size.
+    # One ring for both would let the cheapest write evict the dearest: any
+    # client holding a valid low-privilege key can write one entry per
+    # connection by sending one well-formed message it may not send, so 100
+    # such messages flush the operator's evidence of a brute-force attempt
+    # (the invalid_key entries). A separate ring bounds each class on its own
+    # and neither can evict the other. A larger single ring only raises the
+    # price of the flush; it does not stop it.
+    kick_history_size = 100
+    # The only reasons the ring stores. A close reason can interpolate an
+    # access key or an exception text, so the ring never keeps free text:
+    # any other value is stored as "other".
+    # "invalid_authorization" is recorded by a network protocol plugin, not
+    # by this class: a connection whose credential cannot be decoded is
+    # refused before a HiveMindClientConnection exists, so the plugin gives
+    # record_rejection a stand-in peer. The name is registered here so the
+    # operator reads that rejection as itself and not as "other".
+    # The five "illegal_*" names below record an origination-permission kick
+    # of a client that is already admitted (HIVEMIND-NODE-1 §4: "A node MAY
+    # treat a violation as misbehaviour and close the connection instead of
+    # returning a denial"). The ring is not an admission-only surface —
+    # "internal_error", "non_noise_frame" and "invalid_noise_frame" already
+    # record closes of an admitted client — and the operator asking why a
+    # satellite dropped needs these five most of all.
+    # The name says which routing type the client tried, not which permission
+    # it lacked: three permissions still gate the five types, and QUERY stays
+    # paired with ESCALATE and CASCADE with PROPAGATE (NODE-1 §4).
+    REJECTION_REASONS = frozenset({
+        "invalid_key", "invalid_authorization", "protocol_v3_required",
+        "noise_handshake_failed", "noise_pin_mismatch", "non_noise_frame",
+        "invalid_noise_frame", "unencrypted_frame", "internal_error",
+        "illegal_broadcast", "illegal_propagate", "illegal_query",
+        "illegal_cascade", "illegal_escalate", "malformed_frame",
+        "handshake_rate_limited", "other",
+    })
+    # backing store for ``recent_rejections``; None so a bypass-built
+    # instance still sees a class default. One lock for every instance:
+    # appends are rare and short.
+    _recent_rejections = None
+    _recent_kicks = None
+    _rejections_lock = threading.Lock()
     query_timeout = 8.0  # seconds to wait for the local agent to answer a QUERY/CASCADE
     default_lang = "en-US"
 
@@ -708,7 +1005,7 @@ class HiveMindListenerProtocol:
         self._noise_psks: "OrderedDict[tuple, bytes]" = OrderedDict()
         self.clients = {}
         # TOFU pinning store for INTERCOM origin authentication
-        # (HIVEMIND-CRYPTO-1 §5). Maps a client's access key to the PEM
+        # (HIVEMIND-CRYPTO-1 §4). Maps a client's access key to the PEM
         # public key it presented; once pinned, INTERCOM signatures from that
         # client MUST verify against the pinned key. In-memory for now — pins
         # last for the lifetime of this listener (the Client DB model has no
@@ -747,6 +1044,12 @@ class HiveMindListenerProtocol:
             get_server_config().get("max_flood_hops", 0),
             0.0,
         ))
+        cfg = get_server_config()
+        window = _non_negative_float(cfg.get("handshake_failure_window", 60), 60.0)
+        self._key_failures = HandshakeFailureLimiter(
+            _failure_limit(cfg, "handshake_failures_per_key", 5), window)
+        self._ip_failures = HandshakeFailureLimiter(
+            _failure_limit(cfg, "handshake_failures_per_ip", 20), window)
         self.agent_protocol.hm_protocol = self
         if not self.binary_data_protocol:
             # just logs received messages
@@ -783,8 +1086,31 @@ class HiveMindListenerProtocol:
         self.policy_chain = self._with_builtin_policies(self.policy_chain)
 
     @property
+    def recent_rejections(self) -> deque:
+        """Recent rejected connections, newest last: time, peer, close code
+        and reason. For this node's operator only (the admin surface); the
+        rejected client gets the close frame and nothing from this ring.
+        """
+        with self._rejections_lock:
+            if self._recent_rejections is None:
+                self._recent_rejections = deque(maxlen=self.rejection_history_size)
+            return self._recent_rejections
+
+    @property
+    def recent_kicks(self) -> deque:
+        """Recent kicks of an already admitted client, newest last.
+
+        Same shape and same audience as ``recent_rejections``. Separate so a
+        kick cannot evict an admission rejection; see ``kick_history_size``.
+        """
+        with self._rejections_lock:
+            if self._recent_kicks is None:
+                self._recent_kicks = deque(maxlen=self.kick_history_size)
+            return self._recent_kicks
+
+    @property
     def trusted_pubkeys(self) -> dict:
-        """TOFU pin store for INTERCOM origin authentication (CRYPTO-1 §5).
+        """TOFU pin store for INTERCOM origin authentication (CRYPTO-1 §4).
 
         Maps a client's access key to the PEM public key first seen for it.
         Lazily created so the field default can be ``None`` — a class
@@ -925,34 +1251,368 @@ class HiveMindListenerProtocol:
 
     # how many distinct passwords keep a derived PSK in memory at once
     NOISE_PSK_CACHE_SIZE = 256
+    # Threads deriving PSKs off the IOLoop. argon2-cffi releases the GIL, but
+    # every derivation holds a 64 MiB arena, so keep this small. The pool is
+    # shut down when it goes idle (no derivation in flight) and created again
+    # for the next one; see _release_idle_noise_psk_executor. shutdown()
+    # releases it at once, in flight or not, for a host that drops the
+    # listener.
+    NOISE_PSK_WORKERS = 2
+    # Client-row metadata keys holding the persisted PSK and the binding
+    # that says which (node id, password) pair it was derived for. They live
+    # beside the TOFU pin, noise_pubkey, in the row that already holds the
+    # password the key derives from. The key is password-equivalent for the
+    # protocol v3 handshake: anything that redacts ``password`` when it
+    # serializes a row must redact ``metadata.noise_psk`` the same way.
+    NOISE_PSK_METADATA_KEY = "noise_psk"
+    NOISE_PSK_BINDING_METADATA_KEY = "noise_psk_for"
+    # lazily created; class defaults keep a bypass-built instance safe.
+    # init=False/repr=False like the other backing fields: this is a
+    # dataclass, and the futures are keyed by the client password.
+    _noise_psk_executor: Optional[ThreadPoolExecutor] = field(
+        default=None, init=False, repr=False)
+    # True only while _noise_psk_executor is a pool this class created. An
+    # embedder that assigns its own pool keeps it: neither the idle release
+    # nor shutdown() touches a pool that is not ours.
+    _noise_psk_executor_owned: bool = field(default=False, init=False, repr=False)
+    _noise_psk_futures: Optional[dict] = field(default=None, init=False, repr=False)
+    # api keys whose row is known to carry the persisted key already, so a
+    # memory hit does not re-read the row; bounded by the number of client
+    # rows, and only ever grows within one process
+    _noise_psk_persisted_keys: Optional[set] = field(default=None, init=False, repr=False)
+    # Guards the memory cache and the persisted-keys set: the websocket and
+    # HTTP transports call in on the IOLoop thread, the MQTT transport from
+    # its own, and both reach the cache.
+    _noise_psk_lock: Optional[threading.Lock] = field(default=None, init=False, repr=False)
 
-    def noise_psk(self, password: Union[str, bytes]) -> bytes:
+    # Serialises the first creation of _psk_lock: two loops that derive for
+    # the first time in the same instant would otherwise each mint a lock,
+    # and the pool section would not be mutually exclusive for that pair.
+    _PSK_LOCK_CREATION = threading.Lock()
+
+    @property
+    def _psk_lock(self) -> threading.Lock:
+        lock = self._noise_psk_lock
+        if lock is None:
+            with self._PSK_LOCK_CREATION:
+                lock = self._noise_psk_lock
+                if lock is None:
+                    lock = self._noise_psk_lock = threading.Lock()
+        return lock
+
+    def _noise_psk_key(self, password: Union[str, bytes]) -> Tuple[bytes, str]:
+        if isinstance(password, str):
+            password = password.encode("utf-8")
+        return (password, self._node_id)
+
+    def _noise_psk_binding(self, password: bytes) -> str:
+        """What a persisted key is bound to: this node's id and the password.
+
+        A digest rather than the values themselves so the binding is one
+        short field; not a secret in its own right, since the row it sits in
+        holds the password in the clear and the key it guards is
+        password-equivalent already. It makes staleness a deterministic
+        check: a key persisted under a different password or node id simply
+        does not match and is derived afresh.
+        """
+        material = b"hivemind-noise-psk-binding\x00" + self._node_id.encode("utf-8") \
+            + b"\x00" + password
+        return hashlib.sha256(material).hexdigest()
+
+    def _remember_noise_psk(self, key: Tuple[bytes, str], psk: bytes) -> None:
+        with self._psk_lock:
+            self._noise_psks[key] = psk
+            self._noise_psks.move_to_end(key)
+            while len(self._noise_psks) > self.NOISE_PSK_CACHE_SIZE:
+                self._noise_psks.popitem(last=False)
+
+    def _recall_noise_psk(self, key: Tuple[bytes, str]) -> Optional[bytes]:
+        with self._psk_lock:
+            psk = self._noise_psks.get(key)
+            if psk is not None:
+                self._noise_psks.move_to_end(key)
+            return psk
+
+    def noise_psk(self, password: Union[str, bytes],
+                  client: Optional[HiveMindClientConnection] = None) -> bytes:
         """The Noise pre-shared key for ``password``, derived at most once.
 
-        derive_psk runs argon2id (time_cost=3, 64 MiB) and measured
-        152-333ms per call on the single IOLoop thread that serves every
-        connected client. It is cacheable because its salt is
-        SHA-256(node_id): the result depends only on the password and this
-        node's id, both constant for the life of the node, so the same pair
-        always yields the same key.
+        derive_psk runs argon2id (time_cost=3, 64 MiB): 152-333ms on a
+        developer machine, ~750ms on a half-core container. It is cacheable
+        because its salt is SHA-256(node_id): the result depends only on the
+        password and this node's id, both constant for the life of the node,
+        so the same pair always yields the same key.
 
         Keyed on the password (and this node's id) rather than on the node
         id alone: Client rows carry their own password, so two clients may
         legitimately present different ones, and handing a client another
         client's PSK would silently break its handshake.
+
+        Lookup order: the in-memory LRU, then the key persisted in
+        ``client``'s database row (so a restart re-derives nothing for a
+        client seen before), then a fresh derivation, which is persisted.
+        This form derives inline; the handshake path prefers
+        ``_derive_noise_psk_async`` so the IOLoop keeps serving everyone
+        else while argon2id runs.
         """
-        if isinstance(password, str):
-            password = password.encode("utf-8")
-        key = (password, self._node_id)
-        psk = self._noise_psks.get(key)
+        key = self._noise_psk_key(password)
+        psk = self._cached_noise_psk(key, client)
         if psk is None:
-            psk = derive_psk(password, node_id=self._node_id)
-            self._noise_psks[key] = psk
-            while len(self._noise_psks) > self.NOISE_PSK_CACHE_SIZE:
-                self._noise_psks.popitem(last=False)
-        else:
-            self._noise_psks.move_to_end(key)
+            psk = derive_psk(key[0], node_id=self._node_id)
+            self._remember_noise_psk(key, psk)
+            self._persist_noise_psk(client, key, psk)
         return psk
+
+    def _cached_noise_psk(self, key: Tuple[bytes, str],
+                          client: Optional[HiveMindClientConnection]) -> Optional[bytes]:
+        """The PSK for ``key`` without deriving: memory, then the client row."""
+        psk = self._recall_noise_psk(key)
+        if psk is not None:
+            # another client with the same password derived it; make sure
+            # this client's own row carries it too, once per process
+            if client is not None and client.key not in self._persisted_noise_psk_keys():
+                self._persist_noise_psk(client, key, psk)
+            return psk
+        psk = self._load_persisted_noise_psk(client, key)
+        if psk is not None:
+            self._remember_noise_psk(key, psk)
+        return psk
+
+    def _persisted_noise_psk_keys(self) -> set:
+        with self._psk_lock:
+            if self._noise_psk_persisted_keys is None:
+                self._noise_psk_persisted_keys = set()
+            return self._noise_psk_persisted_keys
+
+    def _noise_psk_row(self, client: HiveMindClientConnection) -> Optional[Client]:
+        """The client's DB row, through the connection's short-lived cache.
+
+        The handshake already resolved the row for admission moments ago;
+        a second uncached lookup per connection on the IOLoop is what this
+        avoids.
+        """
+        try:
+            return client.resolve_user(self.db)
+        except Exception:
+            LOG.exception("failed to look up the client row for the Noise PSK")
+            return None
+
+    def _load_persisted_noise_psk(self, client: Optional[HiveMindClientConnection],
+                                  key: Tuple[bytes, str]) -> Optional[bytes]:
+        """The PSK persisted in ``client``'s row, if bound to this node and password."""
+        if client is None:
+            return None
+        user = self._noise_psk_row(client)
+        metadata = getattr(user, "metadata", None)
+        if not isinstance(metadata, dict):
+            return None
+        if metadata.get(self.NOISE_PSK_BINDING_METADATA_KEY) != self._noise_psk_binding(key[0]):
+            return None
+        raw = metadata.get(self.NOISE_PSK_METADATA_KEY)
+        if not isinstance(raw, str):
+            return None
+        try:
+            psk = bytes.fromhex(raw)
+        except ValueError:
+            return None
+        if len(psk) != 32:
+            return None
+        self._persisted_noise_psk_keys().add(client.key)
+        return psk
+
+    def _persist_noise_psk(self, client: Optional[HiveMindClientConnection],
+                           key: Tuple[bytes, str], psk: bytes) -> None:
+        """Store ``psk`` in ``client``'s row so a restart need not re-derive it.
+
+        The value is a pure function of the row's own password and this
+        node's id, so a peer presenting the wrong password causes at most
+        one idempotent write of the right key.
+        """
+        if client is None:
+            return
+        try:
+            binding = self._noise_psk_binding(key[0])
+            with self.db:
+                user = self._noise_psk_row(client)
+                if user is None:
+                    return
+                metadata = user.metadata if isinstance(user.metadata, dict) else {}
+                if metadata.get(self.NOISE_PSK_METADATA_KEY) != psk.hex() or \
+                        metadata.get(self.NOISE_PSK_BINDING_METADATA_KEY) != binding:
+                    metadata[self.NOISE_PSK_METADATA_KEY] = psk.hex()
+                    metadata[self.NOISE_PSK_BINDING_METADATA_KEY] = binding
+                    user.metadata = metadata
+                    self.db.update_item(user)
+            self._persisted_noise_psk_keys().add(client.key)
+        except Exception:
+            LOG.exception("failed to persist the derived Noise PSK")
+
+    def _start_noise_psk_derivation(
+            self, password: Union[str, bytes],
+            client: Optional[HiveMindClientConnection]) -> ConcurrentFuture:
+        """Start, or join, the worker-pool derivation of ``password``'s PSK.
+
+        Returns the pool's own future, shared by every caller asking for the
+        same password while it is in flight. It belongs to no event loop:
+        each network protocol runs its own loop on its own thread, and a
+        caller gets its own loop-bound view of it from
+        ``_derive_noise_psk_async``. The LRU and the client row are filled
+        by a completion callback on this future, so they are filled whatever
+        happens to the loop that started it. A key already in memory is
+        handed back as a finished future.
+        """
+        key = self._noise_psk_key(password)
+        psk = self._recall_noise_psk(key)
+        if psk is not None:
+            done: ConcurrentFuture = ConcurrentFuture()
+            done.set_result(psk)
+            return done
+        # Creating the pool, submitting and recording the future happen under
+        # the lock, so the idle release on another thread can never shut the
+        # pool down between this submit and this insert.
+        with self._psk_lock:
+            if self._noise_psk_futures is None:
+                self._noise_psk_futures = {}
+            futures = self._noise_psk_futures
+            pending = futures.get(key)
+            if pending is not None:
+                return pending
+            if self._noise_psk_executor is None:
+                self._noise_psk_executor = ThreadPoolExecutor(
+                    max_workers=self.NOISE_PSK_WORKERS, thread_name_prefix="noise-psk")
+                self._noise_psk_executor_owned = True
+            pending = self._noise_psk_executor.submit(
+                derive_psk, key[0], node_id=self._node_id)
+            futures[key] = pending
+
+        def _derived(done: ConcurrentFuture) -> None:
+            # Runs on the worker thread that finished the derivation. The
+            # key goes into memory before the entry is dropped, so a caller
+            # arriving in between finds one or the other and never derives
+            # again.
+            failed = done.cancelled() or done.exception() is not None
+            if not failed:
+                self._remember_noise_psk(key, done.result())
+            # only this future's own entry: a same-key caller may already
+            # have replaced it, and that replacement must stay shared
+            with self._psk_lock:
+                if futures.get(key) is done:
+                    futures.pop(key, None)
+            self._release_idle_noise_psk_executor()
+            if done.cancelled():
+                return
+            error = done.exception()
+            if error is not None:
+                # the key never existed, so nothing here can leak it
+                LOG.error(f"Noise PSK derivation failed: "
+                          f"{type(error).__name__}: {error}")
+                return
+            self._persist_noise_psk(client, key, done.result())
+
+        pending.add_done_callback(_derived)
+        return pending
+
+    def _derive_noise_psk_async(
+            self, password: Union[str, bytes],
+            client: Optional[HiveMindClientConnection]) -> Optional[asyncio.Future]:
+        """Derive the PSK for ``password`` on a worker thread.
+
+        Returns a future bound to the calling thread's event loop, resolving
+        to the key. Callers asking for the same password while it is in
+        flight share one derivation, but each gets a future on its own loop,
+        so an ``await`` or a done callback on it always runs on the loop, and
+        the thread, that asked. Returns None when no event loop is running
+        on this thread (a transport that calls in from its own thread, e.g.
+        MQTT), in which case the caller derives inline.
+        """
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return None
+        return asyncio.wrap_future(
+            self._start_noise_psk_derivation(password, client), loop=loop)
+
+    def _release_idle_noise_psk_executor(self) -> None:
+        """Shut the PSK worker pool down once no derivation is in flight.
+
+        An idle pool keeps its worker threads alive for the life of the
+        process, and a host that checks for lingering threads when it stops
+        (Home Assistant's test harness does) fails on them. The next
+        derivation creates a new pool. Only a pool this class created is shut
+        down; a pool an embedder assigned is left alone, whatever its type.
+
+        Several event loops on several threads share the pool (each network
+        protocol runs its own), so the check and the swap happen under the same
+        lock as the submit and insert in ``_derive_noise_psk_async``. The
+        shutdown itself runs after the lock is released.
+        """
+        with self._psk_lock:
+            executor = self._noise_psk_executor
+            if executor is None or not self._noise_psk_executor_owned:
+                return
+            if self._noise_psk_futures:
+                return
+            self._noise_psk_executor = None
+            self._noise_psk_executor_owned = False
+        executor.shutdown(wait=False)
+
+    def shutdown(self) -> None:
+        """Release the PSK derivation pool now, whether or not a key is in flight.
+
+        The idle release covers a running server: the pool goes away after
+        each burst of derivations. A host that drops the listener itself, an
+        embedded hub, a test harness, an integration that unloads and
+        reloads, has nowhere to wait for that burst to end, and a derivation
+        whose listener is gone has nobody to hand a key to. So this cancels
+        the queued derivations, does not wait for the running ones (each
+        holds a 64 MiB arena for about a second), and drops the pool. The
+        done callbacks of the cancelled futures remove their own entries.
+
+        Idempotent, safe on a listener that never derived a key, and the
+        listener can derive again afterwards: the next derivation creates a
+        new pool. Only a pool this class created is shut down. A pool an
+        embedder assigned, a real ``ThreadPoolExecutor`` included, is left
+        alone, the same as the idle release: it may carry the embedder's own
+        work, and cancelling that is not this class's call.
+
+        The query workers are released too. Queued answers are dropped and
+        running ones are left to finish on their daemon threads, so an answer
+        stream that never ends does not hold the process open.
+        """
+        with self._query_pool_lock:
+            query_executor = self._query_executor
+            self._query_executor = None
+            self._query_in_flight = 0
+        if query_executor is not None:
+            query_executor.shutdown(wait=False, cancel_futures=True)
+        with self._psk_lock:
+            executor = self._noise_psk_executor
+            if executor is None or not self._noise_psk_executor_owned:
+                return
+            self._noise_psk_executor = None
+            self._noise_psk_executor_owned = False
+        executor.shutdown(wait=False, cancel_futures=True)
+
+    def _prewarm_noise_psk(self, client: HiveMindClientConnection) -> None:
+        """Start deriving ``client``'s PSK as soon as the offer goes out.
+
+        The node derives the same key on its side before it can send Noise
+        message 1, so this overlaps the two derivations instead of
+        serializing them; by the time message 1 arrives the key is usually
+        ready. Off the IOLoop; a no-op when the key is already known.
+        """
+        if client.pswd_handshake is None:
+            return
+        password = client.pswd_handshake.password
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return  # a transport thread without a loop derives inline later
+        try:
+            if self._cached_noise_psk(self._noise_psk_key(password), client) is None:
+                self._start_noise_psk_derivation(password, client)
+        except Exception:
+            LOG.exception("failed to start the Noise PSK derivation")
 
     def _with_builtin_policies(self, chain: PolicyChain) -> PolicyChain:
         """Return ``chain`` with the non-removable builtin policies first.
@@ -1035,9 +1695,18 @@ class HiveMindListenerProtocol:
             LOG.exception("error on connect agent callback")
 
         LOG.debug(f"new client: {client.peer}")
+        # ``key`` names the CLIENT; ``peer`` names this CONNECTION. Two
+        # satellites can hold the same access key, and a consumer keying on
+        # ``key`` alone then cannot tell their connect and disconnect events
+        # apart. Both are carried: ``key`` because it is the documented field
+        # and removing it breaks consumers for no gain, ``peer`` because it is
+        # the identifier that is unique per connection. ``peer`` is already in
+        # the message context, so this adds no attribute a network protocol
+        # plugin's connection object must carry.
         message = Message(
             "hive.client.connect",
             {"key": client.key,
+             "peer": client.peer,
              "session_id": client.sess.session_id},
             {"source": client.peer},
         )
@@ -1057,7 +1726,9 @@ class HiveMindListenerProtocol:
                 f"(the Noise handshake) and this connection cannot offer it"
             )
             self.handle_invalid_protocol_version(client)
-            client.disconnect(1008, "this node requires protocol v3 (the Noise handshake)")
+            self.record_rejection(client, 1008, "protocol_v3_required")
+            close_connection(client, 1008,
+                             "this node requires protocol v3 (the Noise handshake)")
             return
 
         hello_payload = {
@@ -1095,7 +1766,9 @@ class HiveMindListenerProtocol:
         msg = HiveMessage(HiveMessageType.HANDSHAKE, payload)
         LOG.debug(f"starting {client.peer} HANDSHAKE: {payload}")
         client.send(msg)
-        # the client answers with its first Noise message -> handle_handshake_message
+        # the client answers with its first Noise message -> handle_handshake_message;
+        # meanwhile derive its PSK so the two derivations overlap
+        self._prewarm_noise_psk(client)
 
     def update_last_seen(self, client: HiveMindClientConnection):
         """track timestamps of last client interaction"""
@@ -1120,6 +1793,11 @@ class HiveMindListenerProtocol:
                 self._last_seen_updates[client.key] = mono_now
 
     def handle_client_disconnected(self, client: HiveMindClientConnection):
+        client.disconnected = True
+        if client.noise_handshake is not None and client.noise_transport is None:
+            # gone between Noise message 2 and the end of the handshake: a
+            # wrong password fails on the initiator, so this is the failure
+            self._record_handshake_failure(client)
         try:
             self.callbacks.on_disconnect(client)
         except:
@@ -1178,10 +1856,92 @@ class HiveMindListenerProtocol:
         context["session"] = client.sess.serialize()
         context["session"]["session_id"] = (client.sess.session_id if client.is_admin
                                              else client.layer1_session_id)
-        message = Message("hive.client.disconnect", {"key": client.key}, context)
+        # Both identifiers, for the reason given on hive.client.connect.
+        message = Message("hive.client.disconnect",
+                          {"key": client.key, "peer": client.peer}, context)
         self._emit_lifecycle(client, message)
 
-    def handle_invalid_key_connected(self, client: HiveMindClientConnection):
+    def record_rejection(self, client: HiveMindClientConnection, code: int,
+                         reason: str, once: bool = True):
+        """Add one rejected connection to the bounded ``recent_rejections`` ring.
+
+        The entry carries the time, the peer, the close code and a stable
+        reason from ``REJECTION_REASONS``. Free text is never stored: a close
+        reason can carry the access key (the pin-mismatch hint) or exception
+        text, so an unknown reason is stored as ``"other"``.
+
+        Args:
+            once: the default. The connection is refused once, and a later
+                hook on the same refusal must not write a second entry.
+                A kick of an already ADMITTED client passes ``False``: that
+                connection may have been recorded before (``internal_error``
+                is recorded for an admitted client), and the one-shot flag
+                would then drop the record of the violation, which is the one
+                the operator most needs. Each kick reason is still recorded at
+                most once per connection, so a client that repeats the same
+                violation cannot fill the ring from one connection.
+        """
+        if once:
+            if client.rejection_recorded:
+                return
+            client.rejection_recorded = True
+        if reason not in self.REJECTION_REASONS:
+            reason = "other"
+        if not once:
+            if reason in client.kick_reasons_recorded:
+                return
+            client.kick_reasons_recorded.add(reason)
+        entry = {"time": time.time(), "peer": client.peer,
+                 "code": code, "reason": reason}
+        ring = self.recent_kicks if not once else self.recent_rejections
+        with self._rejections_lock:
+            ring.append(entry)
+
+    def get_recent_rejections(self, max_age: Optional[float] = None) -> List[dict]:
+        """Return copies of the recorded rejections, newest first.
+
+        Both rings are read: an admission rejection and a kick of an admitted
+        client are one list for the operator, as they were before the kicks
+        got a ring of their own.
+
+        Args:
+            max_age: when set, only entries younger than this many seconds.
+        """
+        now = time.time()
+        # both properties take the lock themselves, and it is not reentrant
+        rejections, kicks = self.recent_rejections, self.recent_kicks
+        with self._rejections_lock:
+            entries = [dict(e) for e in rejections]
+            entries += [dict(e) for e in kicks]
+        entries.sort(key=lambda e: e["time"])
+        if max_age is not None:
+            entries = [e for e in entries if now - e["time"] <= max_age]
+        return list(reversed(entries))
+
+    def handle_invalid_key_connected(self, client: HiveMindClientConnection,
+                                     *,
+                                     error: str = "invalid access key",
+                                     log_message: str = "Client provided an invalid api key"):
+        """Reject a connection and tell every protocol it was rejected.
+
+        Named for the case that reaches it first: a transport looked the
+        access key up, found nothing, and closed. A second caller reaches it
+        with a key that is perfectly valid — a v3 Noise handshake that cannot
+        complete — and the operator was then told the key was wrong, which
+        sent at least one of them hunting a key that was already correct.
+
+        ``error`` and ``log_message`` let that caller say what actually
+        happened. Both must be stable text the caller chose. A Noise failure
+        reason is free text that can name the access key (the pin-mismatch
+        hint does), and this text goes to the log and onto the bus, so it is
+        never passed through from a handshake.
+
+        The ``on_invalid_key`` callbacks fire either way. They are how the
+        admin panel and the agent protocol count a refused connection, and a
+        connection was refused; dropping them to fix the wording would make
+        rejections disappear from those counters.
+        """
+        self.record_rejection(client, 1008, "invalid_key")
         try:
             self.callbacks.on_invalid_key(client)
         except:
@@ -1197,10 +1957,10 @@ class HiveMindListenerProtocol:
         except:
             LOG.exception("error on invalid_key agent callback")
 
-        LOG.error("Client provided an invalid api key")
+        LOG.error(log_message)
         message = Message(
             "hive.client.connection.error",
-            {"error": "invalid access key", "peer": client.peer},
+            {"error": error, "peer": client.peer},
             {"source": client.peer},
         )
         self._emit_lifecycle(client, message)
@@ -1271,36 +2031,56 @@ class HiveMindListenerProtocol:
 
         message.update_hop_data()
 
-        if message.msg_type == HiveMessageType.HANDSHAKE:
-            self.handle_handshake_message(message, client)
-        elif message.msg_type == HiveMessageType.HELLO:
-            self.handle_hello_message(message, client)
+        # A handler exception must not propagate into the transport: the
+        # websocket layer (and every other transport built on top of this
+        # dispatcher) aborts the raw connection with no close frame on an
+        # uncaught exception, which is indistinguishable from a network drop
+        # to the peer and makes a satellite reconnect forever into the same
+        # fault instead of surfacing it. The invalid-key path already closes
+        # with an explicit code and reason for exactly this reason; a
+        # handler fault gets the same treatment here, once, at the fan-out
+        # shared by every transport.
+        try:
+            if message.msg_type == HiveMessageType.HANDSHAKE:
+                self.handle_handshake_message(message, client)
+            elif message.msg_type == HiveMessageType.HELLO:
+                self.handle_hello_message(message, client)
 
-        # mycroft Message handlers
-        elif message.msg_type == HiveMessageType.BUS:
-            self.handle_bus_message(message, client)
-        elif message.msg_type == HiveMessageType.SHARED_BUS:
-            self.handle_client_shared_bus(message.payload, client)
+            # mycroft Message handlers
+            elif message.msg_type == HiveMessageType.BUS:
+                self.handle_bus_message(message, client)
+            elif message.msg_type == HiveMessageType.SHARED_BUS:
+                self.handle_client_shared_bus(message.payload, client)
 
-        # HiveMessage handlers
-        elif message.msg_type == HiveMessageType.PROPAGATE:
-            self.handle_propagate_message(message, client)
-        elif message.msg_type == HiveMessageType.BROADCAST:
-            self.handle_broadcast_message(message, client)
-        elif message.msg_type == HiveMessageType.ESCALATE:
-            self.handle_escalate_message(message, client)
-        elif message.msg_type == HiveMessageType.QUERY:
-            self.handle_query_message(message, client)
-        elif message.msg_type == HiveMessageType.CASCADE:
-            self.handle_cascade_message(message, client)
-        elif message.msg_type == HiveMessageType.INTERCOM:
-            self.handle_intercom_message(message, client)
-        elif message.msg_type == HiveMessageType.BINARY:
-            self.handle_binary_message(message, client)
-        elif message.msg_type == HiveMessageType.RENDEZVOUS:
-            self.handle_rendezvous_message(message, client)
-        else:
-            self.handle_unknown_message(message, client)
+            # HiveMessage handlers
+            elif message.msg_type == HiveMessageType.PROPAGATE:
+                self.handle_propagate_message(message, client)
+            elif message.msg_type == HiveMessageType.BROADCAST:
+                self.handle_broadcast_message(message, client)
+            elif message.msg_type == HiveMessageType.ESCALATE:
+                self.handle_escalate_message(message, client)
+            elif message.msg_type == HiveMessageType.QUERY:
+                self.handle_query_message(message, client)
+            elif message.msg_type == HiveMessageType.CASCADE:
+                self.handle_cascade_message(message, client)
+            elif message.msg_type == HiveMessageType.INTERCOM:
+                self.handle_intercom_message(message, client)
+            elif message.msg_type == HiveMessageType.BINARY:
+                self.handle_binary_message(message, client)
+            elif message.msg_type == HiveMessageType.RENDEZVOUS:
+                self.handle_rendezvous_message(message, client)
+            else:
+                self.handle_unknown_message(message, client)
+        except Exception:
+            # msg_type is a HiveMessageType enum when built in-process but a
+            # plain str on the wire (HiveMessage.deserialize); format both the same way.
+            msg_type = getattr(message.msg_type, "value", message.msg_type)
+            LOG.exception(f"handle_message: unhandled error in the "
+                           f"{msg_type} handler for {client.peer}")
+            self.record_rejection(client, 1011, "internal_error")
+            close_connection(client, 1011,
+                             f"internal error handling {msg_type}")
+            return
 
         self.update_last_seen(client)
 
@@ -1408,9 +2188,8 @@ class HiveMindListenerProtocol:
         try:
             reply = self.mailbox.handle(message, client.key)
         except Exception:
-            # The mailbox is an optional third-party component. An exception
-            # here used to escape handle_message and take the connection down
-            # with it, skipping update_last_seen on the way out.
+            # The mailbox is an optional third-party component; its errors
+            # must not take the connection down.
             LOG.exception(f"rendezvous mailbox failed for {client.peer}")
             reply = HiveMessage(HiveMessageType.RENDEZVOUS,
                                 payload={"status": "error",
@@ -1487,7 +2266,7 @@ class HiveMindListenerProtocol:
         assert message.msg_type == HiveMessageType.BINARY
         bin_data = message.payload
 
-        # policy admission chain — issue #85
+        # policy admission chain
         verdict = self.policy_chain.review_binary(bin_data, client)
         if verdict.denied:
             LOG.info(f"policy denied binary payload from {client.peer}: "
@@ -1496,7 +2275,7 @@ class HiveMindListenerProtocol:
                 "hive.policy.denied",
                 {
                     "denied_type": "binary",
-                    "bin_type": str(getattr(message, "bin_type", "")),
+                    "bin_type": str(message.bin_type),
                     "code": verdict.code,
                     "reason": verdict.reason,
                     "data": verdict.data,
@@ -1545,12 +2324,63 @@ class HiveMindListenerProtocol:
         else:
             LOG.warning(f"Ignoring received untyped binary data: {len(bin_data)} bytes")
 
+    # ------------------------------------------------- INTERCOM pin store
+    def _pinned_intercom_key(self, client: HiveMindClientConnection) -> Optional[str]:
+        """The RSA public key pinned for this client identity, or None when
+        the row holds no pin yet.
+
+        CRYPTO-1 §4: the pin is per access credential and outlives the
+        connection, so it lives in the client database row's metadata and is
+        cached in ``trusted_pubkeys`` once read. A listener restart therefore
+        keeps the pin; a HELLO after the restart cannot seize it.
+
+        Raises IntercomPinUnavailable when the row cannot be read. That is
+        not "no pin": a caller that treated it so would let a peer pin its
+        own key during a database outage, so callers fail closed instead.
+        """
+        pinned = self.trusted_pubkeys.get(client.key)
+        if pinned is not None:
+            return pinned
+        try:
+            with self.db:
+                user = self.db.get_client_by_api_key(client.key)
+        except Exception as e:
+            raise IntercomPinUnavailable(
+                f"cannot read the INTERCOM pin for {client.peer}: {e}") from e
+        if user is None or not isinstance(user.metadata, dict):
+            return None
+        pinned = user.metadata.get("intercom_pubkey")
+        if pinned:
+            self.trusted_pubkeys[client.key] = pinned
+        return pinned
+
+    def _pin_intercom_key(self, client: HiveMindClientConnection, pubkey: str) -> None:
+        """Pin ``pubkey`` for this client identity in the database, then in
+        memory. A pin that did not reach the database is no pin at all, so a
+        failed write raises IntercomPinUnavailable and leaves memory alone."""
+        try:
+            with self.db:
+                user = self.db.get_client_by_api_key(client.key)
+                if user is None:
+                    raise IntercomPinUnavailable(
+                        f"no client row for {client.peer} to pin against")
+                if not isinstance(user.metadata, dict):
+                    user.metadata = {}
+                user.metadata["intercom_pubkey"] = pubkey
+                self.db.update_item(user)
+        except IntercomPinUnavailable:
+            raise
+        except Exception as e:
+            raise IntercomPinUnavailable(
+                f"cannot persist the INTERCOM pin for {client.peer}: {e}") from e
+        self.trusted_pubkeys[client.key] = pubkey
+
     # ------------------------------------------------- protocol v3 (Noise)
     def _get_pinned_client_noise_key(self, client: HiveMindClientConnection) -> Optional[str]:
         """Pinned Noise static public key for this client identity, if any.
 
         Pins live in the client database row's metadata (TOFU-then-pin,
-        CRYPTO-1 §3.4.5). Failures are treated as 'not pinned'.
+        CRYPTO-1 §3.5). Failures are treated as 'not pinned'.
         """
         try:
             with self.db:
@@ -1574,13 +2404,47 @@ class HiveMindListenerProtocol:
         except Exception:
             LOG.exception("failed to pin client noise key")
 
-    def _abort_noise_handshake(self, client: HiveMindClientConnection, reason: str):
-        """Fatal Noise handshake failure — reject the connection (§3.3)."""
+    # RFC 6455 §5.5: a control frame payload is at most 125 bytes, and the
+    # close code takes 2 of them; tornado raises ValueError above that, and
+    # the client never sees the close
+    MAX_CLOSE_REASON_BYTES = 123
+
+    def _record_handshake_failure(self, client: HiveMindClientConnection) -> None:
+        self._key_failures.record(client.key)
+        self._ip_failures.record(client.ip)
+
+    def _abort_noise_handshake(self, client: HiveMindClientConnection, reason: str,
+                               close_reason: Optional[str] = None,
+                               count_failure: bool = True):
+        """Fatal Noise handshake failure — reject the connection (§3.3).
+
+        ``reason`` goes to the node log. The client gets ``close_reason``
+        (default: ``reason``), cut to the close frame limit.
+        """
         LOG.error(f"protocol v3 handshake with {client.peer} FAILED: {reason}")
+        close_reason = reason if close_reason is None else close_reason
+        close_reason = close_reason.encode("utf-8")[:self.MAX_CLOSE_REASON_BYTES]
+        close_reason = close_reason.decode("utf-8", errors="ignore")
         client.noise_handshake = None
         client.noise_transport = None
-        self.handle_invalid_key_connected(client)
-        client.disconnect(1008, reason)
+        # the transport reports the close a few loop turns later; a PSK
+        # derivation parked on this connection must not resume in between
+        client.disconnected = True
+        client.noise_psk_pending = False
+        if count_failure:
+            self._record_handshake_failure(client)
+        # the close reason is free text and can name the access key, so the
+        # ring gets a stable code; a caller with a sharper code records first
+        self.record_rejection(client, 1008, "noise_handshake_failed")
+        # Not an invalid key: the key was accepted at connection time, and
+        # this connection died on the handshake. ``reason`` is free text that
+        # can name the access key, so it stays in the line above and only a
+        # fixed string goes to the log and the bus.
+        self.handle_invalid_key_connected(
+            client,
+            error="protocol v3 handshake failed",
+            log_message=f"rejecting {client.peer}: the protocol v3 Noise handshake failed")
+        close_connection(client, 1008, close_reason)
 
     def handle_noise_handshake_message(
             self, message: HiveMessage, client: HiveMindClientConnection
@@ -1594,20 +2458,41 @@ class HiveMindListenerProtocol:
         pinned-key contradiction aborts cryptographically, fail-fast.
         """
         noise_params = message.payload.get("noise") or {}
+
+        if client.noise_transport is not None:
+            # Session already established; a client-controlled duplicate or
+            # replayed HANDSHAKE frame must not reach a None noise_handshake.
+            # DROP THE FRAME, NOT THE SESSION. The early return keeps the
+            # duplicate away from the handshake state. An abort would let one
+            # replayed frame end a healthy session, and the client records
+            # the 1008 as a refused identity.
+            LOG.warning(
+                f"ignoring a HANDSHAKE frame from {client.peer}: the Noise "
+                f"session is already established")
+            return
+
+        # The parse comes AFTER the guard above. A running session has no
+        # handshake state for it to protect, so aborting here on bad hex only
+        # ended a healthy session: "zz" in the msg field, or no msg field at
+        # all, reached this abort and cleared the transport, recorded 1008
+        # noise_handshake_failed and disconnected. That is the same client-side
+        # latch the guard exists to stop, reachable with one byte of bad hex.
+        # Aborting on a malformed envelope DURING a handshake stays right,
+        # which is what this order keeps.
         try:
             noise_msg = bytes.fromhex(noise_params["msg"])
         except (KeyError, TypeError, ValueError):
             self._abort_noise_handshake(client, "malformed Noise envelope")
             return
 
-        if client.noise_transport is not None:
-            # Session already established; a client-controlled duplicate or
-            # replayed HANDSHAKE frame must not reach a None noise_handshake.
-            self._abort_noise_handshake(
-                client, "unexpected HANDSHAKE frame after the Noise session was established")
-            return
-
         if client.noise_handshake is None:
+            # refuse a rate-limited key or IP before any reply, so it gets
+            # no Noise message 2
+            if self._key_failures.blocked(client.key) or self._ip_failures.blocked(client.ip):
+                self.record_rejection(client, 1008, "handshake_rate_limited")
+                self._abort_noise_handshake(client, "too many failed handshakes",
+                                            count_failure=False)
+                return
             # Noise message 1: fixes the Noise protocol name
             offered = (client._handshake_payload or {}).get("noise") or {}
             pattern = noise_params.get("pattern")
@@ -1624,10 +2509,50 @@ class HiveMindListenerProtocol:
             name = noise_protocol_name(pattern, suite)
             prologue = build_prologue(client._hello_payload or {},
                                       client._handshake_payload or {}, name)
+            if client.noise_psk_pending:
+                # message 1 is parked on this connection already; a second
+                # frame is a client-controlled duplicate, dropped before it
+                # can start a handshake of its own. Dropped, not aborted, for
+                # the same reason as the established-session case above: the
+                # return is what protects the state, and a derivation that is
+                # still running is exactly when a burst makes a duplicate
+                # likely.
+                LOG.warning(
+                    f"ignoring a HANDSHAKE frame from {client.peer}: the "
+                    f"Noise pre-shared key is still being derived")
+                return
+            password = client.pswd_handshake.password
+            psk = self._cached_noise_psk(self._noise_psk_key(password), client)
+            if psk is None:
+                # Not known yet: derive off the IOLoop and park message 1
+                # until the key arrives, so argon2id never stalls the loop
+                # that serves every other connected client.
+                pending = self._derive_noise_psk_async(password, client)
+                if pending is not None:
+                    client.noise_psk_pending = True
+
+                    def _resume(done: asyncio.Future) -> None:
+                        if not client.noise_psk_pending:
+                            return  # aborted while parked
+                        client.noise_psk_pending = False
+                        if client.disconnected or client.noise_transport is not None \
+                                or client.noise_handshake is not None:
+                            return
+                        if done.cancelled() or done.exception() is not None:
+                            self._abort_noise_handshake(
+                                client, "handshake failure: the Noise "
+                                        "pre-shared key could not be derived")
+                            return
+                        self.handle_noise_handshake_message(message, client)
+
+                    pending.add_done_callback(_resume)
+                    return
+                # no event loop on this thread: derive inline
+                psk = self.noise_psk(password, client)
             try:
                 client.noise_handshake = start_noise_handshake(
                     initiator=False, pattern=pattern, suite=suite,
-                    psk=self.noise_psk(client.pswd_handshake.password),
+                    psk=psk,
                     password=None,
                     node_id=self._node_id, prologue=prologue,
                     key_path=self.identity.noise_key,
@@ -1644,7 +2569,9 @@ class HiveMindListenerProtocol:
                 msg2 = client.noise_handshake.write_message(
                     json.dumps({"encoding": client.encoding}).encode("utf-8"))
             except Exception as e:
-                self._abort_noise_handshake(client, f"handshake failure: {e}")
+                LOG.debug("Noise handshake exception", exc_info=True)
+                self._abort_noise_handshake(
+                    client, f"handshake failure: {_handshake_failure_text(e)}")
                 return
             client.send(HiveMessage(HiveMessageType.HANDSHAKE,
                                     {"noise": {"msg": msg2.hex()}}))
@@ -1655,25 +2582,38 @@ class HiveMindListenerProtocol:
             try:
                 client.noise_handshake.read_message(noise_msg)
             except Exception as e:
-                self._abort_noise_handshake(client, f"handshake failure: {e}")
+                LOG.debug("Noise handshake exception", exc_info=True)
+                self._abort_noise_handshake(
+                    client, f"handshake failure: {_handshake_failure_text(e)}")
                 return
 
+        self._finish_noise_handshake(client)
+
+    def _finish_noise_handshake(self, client: HiveMindClientConnection):
+        """Split() the finished handshake, check the pinned key, start the transport."""
         # handshake complete -> Split(); transport CipherStates take over
         try:
             transport = NoiseTransport(client.noise_handshake)
         except NoiseHandshakeFailed as e:
-            self._abort_noise_handshake(client, str(e))
+            self._abort_noise_handshake(
+                client, f"handshake failure: {_handshake_failure_text(e)}")
             return
 
         # TOFU-then-pin the node's static key (§3.5)
         pinned = self._get_pinned_client_noise_key(client)
         if pinned and transport.remote_static_key != pinned:
+            self.record_rejection(client, 1008, "noise_pin_mismatch")
+            # name the client by its row id, never by its access key. A warm
+            # PSK cache skips the row lookup, so resolve the row here.
+            client_id = getattr(self._noise_psk_row(client), "client_id", None)
+            node_id = client_id if client_id is not None else "<client id>"
             self._abort_noise_handshake(
                 client,
                 "client Noise static key contradicts the pinned key. If this "
                 "client was reinstalled or moved to new hardware, clear the "
-                f"pin with 'hivemind-core reset-noise-pin {client.key}' and "
-                "let it pair again; otherwise another node is answering for it")
+                f"pin with 'hivemind-core reset-noise-pin {node_id}' and "
+                "let it pair again; otherwise another node is answering for it",
+                close_reason="client Noise static key contradicts the pinned key")
             return
         if not pinned and transport.remote_static_key:
             self._pin_client_noise_key(client, transport.remote_static_key)
@@ -1709,7 +2649,14 @@ class HiveMindListenerProtocol:
         payload = message.payload
         if "session" in payload:
             try:
-                client.sess = Session.deserialize(payload["session"])
+                carrier = payload["session"]
+                if isinstance(carrier, dict):
+                    declared = carrier.get("session_id")
+                    if not (isinstance(declared, str) and declared):
+                        # a HELLO that names no id keeps the connection's own id
+                        carrier = {**carrier,
+                                   "session_id": client.sess.session_id}
+                client.sess = Session.deserialize(carrier)
             except MalformedSession as e:
                 LOG.warning(f"malformed HELLO session from {client.peer}: {e}")
                 self._send_denied(
@@ -1725,11 +2672,19 @@ class HiveMindListenerProtocol:
             # TOFU pin: first pubkey seen for this access key becomes the
             # trust anchor for INTERCOM signature verification. A later HELLO
             # presenting a different key does NOT overwrite the pin.
-            pinned = self.trusted_pubkeys.get(client.key)
-            if pinned is None:
-                self.trusted_pubkeys[client.key] = client.pub_key
-                LOG.debug(f"pinned public key for {client.peer}")
-            elif pinned != client.pub_key:
+            try:
+                pinned = self._pinned_intercom_key(client)
+                if pinned is None:
+                    self._pin_intercom_key(client, client.pub_key)
+                    LOG.debug(f"pinned public key for {client.peer}")
+                    pinned = client.pub_key
+            except IntercomPinUnavailable as e:
+                # Fail closed: without the row we cannot know whether a pin
+                # exists, so this HELLO pins nothing and its INTERCOM frames
+                # stay unverifiable until the database is back.
+                LOG.error(f"not pinning {client.peer}: {e}")
+                pinned = client.pub_key
+            if pinned != client.pub_key:
                 LOG.warning(f"client {client.peer} presented a public key that "
                             f"does not match its pinned key; keeping the pin")
         else:
@@ -1789,13 +2744,9 @@ class HiveMindListenerProtocol:
             LOG.warning("Ignoring BUS payload with invalid message/context shape")
             return
 
-        # The per-message "session_id == 'default'" gate moved to
-        # OVOSAgentPolicy.review (HiveMind-core#85). Non-admin clients
-        # injecting a default-session payload get Verdict.deny(
-        # "session_id_default_forbidden", ...) and the message is dropped
-        # with a hive.policy.denied response — replacing the previous
-        # severe `client.disconnect()` reaction. The HELLO-time check at
-        # handle_hello_message stays as connection-establishment gate.
+        # OVOSAgentPolicy.review denies a non-admin "default" session per
+        # message (hive.policy.denied); handle_hello_message gates it at
+        # connection time.
         #
         # A bus payload NEVER mutates ``client.sess``: that stays the
         # HELLO-established baseline for the connection and only changes on
@@ -1822,8 +2773,12 @@ class HiveMindListenerProtocol:
             LOG.warning("Received broadcast message from downstream, illegal action")
             if self.illegal_callback:
                 self.illegal_callback(payload)
-            # kick client for misbehaviour so it stops doing that
-            client.disconnect()
+            # kick client for misbehaviour so it stops doing that, and record
+            # the kick for the node's operator
+            self.record_rejection(client, POLICY_KICK_CLOSE_CODE, "illegal_broadcast",
+                                  once=False)
+            close_connection(client, POLICY_KICK_CLOSE_CODE,
+                             "BROADCAST is not allowed for this client")
             return
 
         if self.broadcast_callback:
@@ -2091,8 +3046,12 @@ class HiveMindListenerProtocol:
             LOG.warning("Received propagate message from downstream, illegal action")
             if self.illegal_callback:
                 self.illegal_callback(payload)
-            # kick client for misbehaviour so it stops doing that
-            client.disconnect()
+            # kick client for misbehaviour so it stops doing that, and record
+            # the kick for the node's operator
+            self.record_rejection(client, POLICY_KICK_CLOSE_CODE, "illegal_propagate",
+                                  once=False)
+            close_connection(client, POLICY_KICK_CLOSE_CODE,
+                             "PROPAGATE is not allowed for this client")
             return
 
         # HIVEMIND-MSG-1 §5 gates *re-forwarding* of a looped message, not local
@@ -2410,7 +3369,7 @@ class HiveMindListenerProtocol:
         # this node (the request came FROM upstream, not from a downstream peer
         # this node admitted), so no participation state is bound here; the
         # matching response has nowhere authorized to go and drops at
-        # _route_query_response, unchanged from before this binding existed.
+        # _route_query_response.
         self._relay_downstream(message)
 
     def query_to_master(self, message: HiveMessage) -> None:
@@ -2449,35 +3408,63 @@ class HiveMindListenerProtocol:
             LOG.warning(f"{client.peer} sent an unauthorized QUERY/CASCADE message")
             return None
         message = self._install_client_session(message, client)
-        if message.context.get("destination") is None:
-            message.context["destination"] = "skills"
         verdict = self.policy_chain.review(message, client)
         if verdict.denied:
             LOG.info(f"policy denied QUERY '{message.msg_type}' from "
                      f"{client.peer}: {verdict.code} ({verdict.reason})")
             self._send_policy_denied(client, message, verdict)
             return None
+        # stamped with ``source``, after the policy chain, for the same reason:
+        # POLICY-1 lets a policy plugin mutate this message, so a value written
+        # before the chain is not the value the agent sees.
+        #
+        # A transformer DOES run on this path, contrary to what an earlier
+        # version of this comment said: the caller runs
+        # ``utterance_transformers.transform`` after this function returns. It
+        # cannot move this key, for two reasons that are worth writing down
+        # rather than rediscovering — it is handed ``dict(admitted.context)``, a
+        # COPY, and of what it returns only ``canceled`` is read back. So the
+        # policy chain is the only writer that can reach the context this
+        # function stamps. ``observe`` runs below, after the stamp, and nothing
+        # emits this message to a bus at all on this path, so a mutation there
+        # reaches no consumer.
         message.context["peer"] = message.context["source"] = client.peer
+        message.context["destination"] = self._agent_label
         self.policy_chain.observe(message, client)
         return message
 
-    def _answer_query_locally(self, message: HiveMessage,
+    def _admit_query_request(self, message: HiveMessage,
+                             client: HiveMindClientConnection
+                             ) -> Tuple[bool, Optional[Message]]:
+        """Run the admission gate over the utterance a QUERY/CASCADE carries.
+
+        Returns ``(denied, admitted)``. ``denied`` is True when the gate
+        refused the utterance; the client has then already received
+        ``hive.policy.denied`` (HIVEMIND-POLICY-1 §6) and the caller must drop
+        the request: a refusal is handled, never relayed (HIVEMIND-MSG-1 §5.1).
+        ``admitted`` is the admitted utterance, or None when the request holds
+        no natural-language utterance for this node to answer, in which case
+        it is only forwarded.
+        """
+        inner = message.payload
+        if inner.msg_type != HiveMessageType.BUS or not isinstance(inner.payload, Message):
+            return False, None
+        bus_msg = inner.payload
+        if bus_msg.msg_type not in UTTERANCE_TOPICS:
+            return False, None  # QUERY/CASCADE answer natural-language utterances only
+        admitted = self._admit_for_query(bus_msg, client)
+        return admitted is None, admitted
+
+    def _answer_query_locally(self, admitted: Optional[Message],
                               client: HiveMindClientConnection, query_id: str,
                               originator_peer: str, msg_type: HiveMessageType,
                               route, send_fn) -> bool:
-        """Stream a local-agent answer for a QUERY/CASCADE request. Extracts the
-        natural-language utterance, runs it through the policy admission gate,
-        then streams the agent's answer chunks via ``send_fn`` (one ``speak``
-        per chunk) followed by a ``QUERY_STREAM_END`` end-of-stream control message. Returns
-        True if the agent answered (caller stops), False if it declined (caller
-        escalates)."""
-        inner = message.payload
-        if inner.msg_type != HiveMessageType.BUS or not isinstance(inner.payload, Message):
-            return False
-        bus_msg = inner.payload
-        if bus_msg.msg_type != "recognizer_loop:utterance":
-            return False  # QUERY/CASCADE answer natural-language utterances only
-        admitted = self._admit_for_query(bus_msg, client)
+        """Stream a local-agent answer for the admitted utterance of a
+        QUERY/CASCADE request (see :meth:`_admit_query_request`). Streams the
+        agent's answer chunks via ``send_fn`` (one ``speak`` per chunk)
+        followed by a ``QUERY_STREAM_END`` end-of-stream control message.
+        Returns True if the agent answered (caller stops), False if it declined
+        (caller escalates)."""
         if admitted is None:
             return False
         utts = admitted.data.get("utterances") or []
@@ -2625,6 +3612,77 @@ class HiveMindListenerProtocol:
                     f"return path: query_id={metadata.get('query_id', '')} "
                     f"originator_peer={originator_peer} return_peer={return_peer}")
 
+    # Worker threads answering QUERY/CASCADE requests, and the most requests
+    # running or waiting for one. A request over the limit counts as declined.
+    QUERY_WORKERS = 8
+    QUERY_MAX_IN_FLIGHT = 64
+    _query_executor: ClassVar[Optional[_DaemonWorkerPool]] = None
+    _query_in_flight = 0
+    _query_pool_lock = threading.Lock()
+
+    def _answer_query_off_loop(self, client: HiveMindClientConnection,
+                               label: str, answer: Callable[[], bool],
+                               on_declined: Optional[Callable[[], None]] = None
+                               ) -> None:
+        """Run ``answer`` on a worker thread and call ``on_declined`` if it
+        returns False.
+
+        The answering backend streams its chunks from a blocking generator that
+        waits as long as a skill takes to speak (HIVEMIND-AGENT-1 §4.1 asks for
+        each chunk to be relayed as it is produced). Iterating it on the IOLoop
+        thread would hold every other client's traffic until the stream ended.
+        The worker sends each chunk itself, so the transport's ``send`` must be
+        safe to call from any thread, as it already is for the OVOS bus and
+        upstream threads. The websocket transport hands the frame to the loop;
+        a transport that appends to a queue the loop drains must lock it.
+
+        ``on_declined`` is the escalation continuation (HIVEMIND-AGENT-1 §5),
+        and runs on the worker once the backend has declined.
+        """
+        with self._query_pool_lock:
+            admitted = self._query_in_flight < self.QUERY_MAX_IN_FLIGHT
+            if admitted:
+                self._query_in_flight += 1
+                if self._query_executor is None:
+                    self._query_executor = _DaemonWorkerPool(
+                        self.QUERY_WORKERS, "hm-query")
+                executor = self._query_executor
+        if not admitted:
+            LOG.warning(f"{label} from {client.peer} declined: "
+                        f"{self.QUERY_MAX_IN_FLIGHT} queries already in flight")
+            if on_declined is not None:
+                on_declined()
+            return
+
+        def run() -> None:
+            try:
+                if not answer() and on_declined is not None:
+                    on_declined()
+            except Exception:
+                LOG.exception(f"unhandled error answering {label} "
+                              f"for {client.peer}")
+                self.record_rejection(client, 1011, "internal_error")
+                close_connection(client, 1011,
+                                 f"internal error handling {label}")
+            finally:
+                self._release_query_slot(executor)
+
+        try:
+            executor.submit(run)
+        except RuntimeError:
+            LOG.warning(f"{label} from {client.peer} declined: "
+                        "the query pool is shut down")
+            self._release_query_slot(executor)
+            if on_declined is not None:
+                on_declined()
+
+    def _release_query_slot(self, executor: _DaemonWorkerPool) -> None:
+        """Give back a slot, unless ``shutdown`` already replaced the pool the
+        slot was taken from."""
+        with self._query_pool_lock:
+            if self._query_executor is executor:
+                self._query_in_flight -= 1
+
     def handle_query_message(self, message: HiveMessage,
                              client: HiveMindClientConnection):
         """QUERY — like ESCALATE but expects a response. Request: try the local
@@ -2644,16 +3702,30 @@ class HiveMindListenerProtocol:
             LOG.warning("Received QUERY from client without escalate permission")
             if self.illegal_callback:
                 self.illegal_callback(self._unpack_message(message, client))
-            client.disconnect()
+            self.record_rejection(client, POLICY_KICK_CLOSE_CODE, "illegal_query",
+                                  once=False)
+            close_connection(client, POLICY_KICK_CLOSE_CODE,
+                             "QUERY is not allowed for this client")
             return
 
         if metadata.get("is_response", False):
             self._route_query_response(message, client)
             return
 
+        # Admission runs before anything else, on the loop and ahead of the
+        # worker pool, so a denied query is neither answered, nor escalated,
+        # nor lost to a full pool that counts a request as declined.
+        denied, admitted = self._admit_query_request(message, client)
+        if denied:
+            return
+
         payload = self._unpack_message(message, client)
-        query_id = metadata.get("query_id", str(uuid.uuid4()))
-        originator_peer = metadata.get("originator_peer", client.peer)
+        query_id = metadata.get("query_id") or str(uuid.uuid4())
+        originator_peer = metadata.get("originator_peer") or client.peer
+        # MSG-1 §5.2: the minted id travels in the outer metadata, so the next
+        # node answers under the id this node bound the return path to.
+        metadata = {**metadata, "query_id": query_id,
+                    "originator_peer": originator_peer}
         # participation binding (MSG-1 §5.2): bind this query to the connection
         # it arrived on (client.peer, the server-observed return path — NOT the
         # client-claimed originator_peer), before any answer routes. The answer
@@ -2670,19 +3742,22 @@ class HiveMindListenerProtocol:
                          {"query_id": query_id, "originator_peer": originator_peer},
                          {"source": client.peer}))
 
-        if self._answer_query_locally(message, client, query_id, originator_peer,
-                                      HiveMessageType.QUERY, message.route,
-                                      client.send):
-            return
+        def escalate() -> None:
+            if self._upstream_hm is not None:
+                self.query_to_master(self._rewrap(message, payload, metadata))
+            else:
+                error_bus = Message("hive.query.timeout",
+                                    {"query_id": query_id, "error": "no_answer"})
+                client.send(self._build_query_response(
+                    HiveMessageType.QUERY, error_bus, query_id,
+                    originator_peer, self._node_id, route=message.route))
 
-        if self._upstream_hm is not None:
-            self.query_to_master(self._rewrap(message, payload, metadata))
-        else:
-            error_bus = Message("hive.query.timeout",
-                                {"query_id": query_id, "error": "no_answer"})
-            client.send(self._build_query_response(
-                HiveMessageType.QUERY, error_bus, query_id,
-                originator_peer, self._node_id, route=message.route))
+        self._answer_query_off_loop(
+            client, "QUERY",
+            lambda: self._answer_query_locally(
+                admitted, client, query_id, originator_peer,
+                HiveMessageType.QUERY, message.route, client.send),
+            on_declined=escalate)
 
     def cascade_from_master(self, message: HiveMessage) -> None:
         """Relay a CASCADE received from the upstream master.
@@ -2722,11 +3797,20 @@ class HiveMindListenerProtocol:
                         "permission")
             if self.illegal_callback:
                 self.illegal_callback(self._unpack_message(message, client))
-            client.disconnect()
+            self.record_rejection(client, POLICY_KICK_CLOSE_CODE, "illegal_cascade",
+                                  once=False)
+            close_connection(client, POLICY_KICK_CLOSE_CODE,
+                             "CASCADE is not allowed for this client")
             return
 
         if metadata.get("is_response", False):
             self._route_query_response(message, client)
+            return
+
+        # A denied cascade is dropped here: it is not answered, not fanned out
+        # to peers and not forwarded upstream (HIVEMIND-MSG-1 §5.1).
+        denied, admitted = self._admit_query_request(message, client)
+        if denied:
             return
 
         payload = self._unpack_message(message, client)
@@ -2738,8 +3822,12 @@ class HiveMindListenerProtocol:
         if not looped:
             self._append_self_hop(payload)
 
-        query_id = metadata.get("query_id", str(uuid.uuid4()))
-        originator_peer = metadata.get("originator_peer", client.peer)
+        query_id = metadata.get("query_id") or str(uuid.uuid4())
+        originator_peer = metadata.get("originator_peer") or client.peer
+        # MSG-1 §5.2: the minted id travels in the outer metadata, so the next
+        # node answers under the id this node bound the return path to.
+        metadata = {**metadata, "query_id": query_id,
+                    "originator_peer": originator_peer}
         # participation binding (MSG-1 §5.2): bind this cascade to the arriving
         # connection (client.peer) before _answer_query_locally below, whose
         # CASCADE answer routes THROUGH _route_query_response — the return path
@@ -2754,10 +3842,15 @@ class HiveMindListenerProtocol:
                          {"query_id": query_id, "originator_peer": originator_peer},
                          {"source": client.peer}))
 
-        # local delivery: this node answers the cascade (runs even when looped)
-        self._answer_query_locally(
-            message, client, query_id, originator_peer, HiveMessageType.CASCADE,
-            message.route, lambda hm: self._route_query_response(hm, client))
+        # local delivery: this node answers the cascade (runs even when looped).
+        # The answer arrived on no connection, so the route walk may return it
+        # to the peer that forwarded the request (MSG-1 §5.2).
+        self._answer_query_off_loop(
+            client, "CASCADE",
+            lambda: self._answer_query_locally(
+                admitted, client, query_id, originator_peer,
+                HiveMessageType.CASCADE, message.route,
+                lambda hm: self._route_query_response(hm, None)))
 
         # MSG-1 §5: do not re-forward a looped CASCADE
         if looped:
@@ -2798,8 +3891,12 @@ class HiveMindListenerProtocol:
             LOG.warning("Received escalate message from downstream, illegal action")
             if self.illegal_callback:
                 self.illegal_callback(payload)
-            # kick client for misbehaviour so it stops doing that
-            client.disconnect()
+            # kick client for misbehaviour so it stops doing that, and record
+            # the kick for the node's operator
+            self.record_rejection(client, POLICY_KICK_CLOSE_CODE, "illegal_escalate",
+                                  once=False)
+            close_connection(client, POLICY_KICK_CLOSE_CODE,
+                             "ESCALATE is not allowed for this client")
             return
 
         # HIVEMIND-MSG-1 §5 gates re-forwarding of a looped message, not local
@@ -2857,14 +3954,18 @@ class HiveMindListenerProtocol:
                 ciphertext = pybase64.b64decode(pload["ciphertext"])
                 signature = pload.get("signature")
 
-                # HIVEMIND-CRYPTO-1 §5 - the origin signature MUST verify
+                # HIVEMIND-CRYPTO-1 §4 - the origin signature MUST verify
                 # against the TOFU-pinned public key (pinned from the
                 # client's HELLO). Without a pinned/known pubkey, or without
                 # a signature, the origin cannot be authenticated at all -
                 # fail closed and drop rather than dispatch unverified.
                 # A rejection returns True: the frame is consumed here, it is
                 # not relayed to peers nor escalated upstream.
-                pub = self.trusted_pubkeys.get(client.key) or client.pub_key
+                try:
+                    pub = self._pinned_intercom_key(client) or client.pub_key
+                except IntercomPinUnavailable as e:
+                    LOG.error(f"INTERCOM from {client.peer} dropped: {e}")
+                    return True
                 if not pub:
                     LOG.warning(f"INTERCOM from {client.peer} has no pinned/known "
                                 f"public key: dropping unverifiable origin")
@@ -2882,8 +3983,15 @@ class HiveMindListenerProtocol:
                     LOG.error(f"INTERCOM signature verification failed for "
                               f"{client.peer}: dropping forged/mismatched message")
                     return True
-                # first verified sighting pins the key for this listener's lifetime
-                self.trusted_pubkeys.setdefault(client.key, pub)
+                # first verified sighting pins the key for this identity; a
+                # pin that cannot be persisted is no pin, so the frame is
+                # dropped rather than dispatched on a promise
+                if client.key not in self.trusted_pubkeys:
+                    try:
+                        self._pin_intercom_key(client, pub)
+                    except IntercomPinUnavailable as e:
+                        LOG.error(f"INTERCOM from {client.peer} dropped: {e}")
+                        return True
 
                 private_key = load_RSA_key(self.identity.private_key)
 
@@ -2916,7 +4024,7 @@ class HiveMindListenerProtocol:
                 return False
         else:
             # No signed envelope, so no origin signature to verify: this frame
-            # carries no proof of who sent it. HIVEMIND-CRYPTO-1 §5 requires
+            # carries no proof of who sent it. HIVEMIND-CRYPTO-1 §4 requires
             # the origin signature, and every session on this node is
             # encrypted, so an unsigned INTERCOM is dropped. Dropping returns
             # True: consumed here, not relayed nor escalated.
@@ -2963,14 +4071,42 @@ class HiveMindListenerProtocol:
         AUTHENTICATE — possession grants nothing; admission still runs the
         ACL. It is derived from the durable client identity (via
         ``client.session_namespace``), not the secret access key, so a
-        session is a durable route that survives reconnect, and hub-salted
-        so it is not linkable across hubs. Using the durable identity rather
+        session is a durable route that survives reconnect, and node-salted
+        so it is not linkable across nodes. Using the durable identity rather
         than the per-connection ``conn_nonce`` is what keeps a session
         routable across a reconnect (a new connection reuses the same
         namespace) and across a hub restart (the salt is the persistent node
         identity).
         """
         return declared_id if is_admin else f"{client.session_namespace}:{declared_id}"
+
+    @property
+    def _agent_label(self) -> str:
+        """The Layer-1 ``destination`` this node writes on an injected message.
+
+        The node owns this key; a peer never writes it. BRIDGE-1 §3.1 makes the
+        inbound ``source`` the node's to stamp, and §3.2 makes the outbound
+        ``destination`` the node's to route on. A peer cannot address anything:
+        it sends a request and receives the answer, and it does not know another
+        peer exists.
+
+        The value is a LABEL, not a routing key. It is read by humans and by
+        nothing else on the way in: ``ovos-core`` never reads ``destination``,
+        and ``ovos-bus-client`` only swaps it with ``source`` in
+        ``Message.reply()``, which is what carries the answer back to the peer
+        this node stamped as ``source``. Naming the agent plugin that handled
+        the request is therefore the most useful thing it can say.
+
+        The id is the entry-point name the plugin was loaded under, recorded on
+        the instance by ``AgentProtocolFactory`` (hivemind-plugin-manager). An
+        agent built directly, as a test does, records nothing, and the generic
+        label is used instead.
+        """
+        # ``str()`` because the annotation does not coerce and this value is
+        # stamped straight into the Layer-1 context. A plugin whose
+        # ``plugin_id`` is not a string would put that object in the message,
+        # and OVOS-MSG-1 §3.3 requires a single string.
+        return str(getattr(self.agent_protocol, "plugin_id", "") or "") or "hivemind"
 
     def _install_client_session(self, message: Message,
                                  client: HiveMindClientConnection):
@@ -2980,11 +4116,8 @@ class HiveMindListenerProtocol:
         session (skill/intent injection mutations will land on this
         dict).
 
-        Skill / intent / message-type blacklist injection moved to
-        ``OVOSAgentPolicy`` in ``hivemind-ovos-agent-plugin`` (see #85).
-        This method only handles the session-rewrite half of what used
-        to be ``_update_blacklist``: copy ``client.sess.serialize()`` onto
-        the message, taking care not to reattach a stale pipeline.
+        Copy ``client.sess.serialize()`` onto the message without
+        reattaching a stale pipeline. Blacklists are ``OVOSAgentPolicy``'s job.
 
         Per SESSION-1 §2: any session field carrying JSON ``null`` is
         malformed and MUST be treated as absent (not preserved). This
@@ -3001,8 +4134,7 @@ class HiveMindListenerProtocol:
         # them. The overlay is taken from the raw wire dict, NEVER by building
         # a fresh Session (Session.__init__ fabricates Configuration() defaults
         # — e.g. the master's own location — for absent fields, which would
-        # clobber the satellite's real values; that was the session-contents
-        # bleed bug).
+        # clobber the satellite's real values).
         session = client.sess.serialize()
         overlay = {k: v for k, v in raw_session.items() if v is not None}
         session.update(overlay)
@@ -3070,12 +4202,7 @@ class HiveMindListenerProtocol:
 
         # ensure client specific session data is injected in query to ovos
         message = self._install_client_session(message, client)
-        if message.msg_type == "speak":
-            message.context["destination"] = ["audio"]  # make audible, this is injected "speak" command
-        elif message.context.get("destination") is None:
-            message.context["destination"] = "skills"  # ensure not treated as a broadcast
-
-        # policy admission chain — issue #85
+        # policy admission chain
         verdict = self.policy_chain.review(message, client)
         if verdict.denied:
             LOG.info(f"policy denied '{message.msg_type}' from {client.peer}: "
@@ -3086,7 +4213,7 @@ class HiveMindListenerProtocol:
         # OVOS transformer pipelines: rewrite utterances / context before
         # they reach the agent bus. A cancellation terminates the lifecycle
         # here, the message never reaches the agent.
-        if message.msg_type == "recognizer_loop:utterance":
+        if message.msg_type in UTTERANCE_TOPICS:
             message = self._apply_utterance_transformers(message, client)
             if message is None:
                 return
@@ -3094,6 +4221,11 @@ class HiveMindListenerProtocol:
         # send client message to internal mycroft bus
         LOG.info(f"Forwarding message '{message.msg_type}' to agent bus from client: {client.peer}")
         message.context["peer"] = message.context["source"] = client.peer
+        # ``destination`` is stamped HERE and not before the chain, for the same
+        # reason ``source`` is: a transformer replaces context wholesale, so a
+        # value written earlier is not the value the agent bus sees. Stamping
+        # last means a transformer cannot put a peer id in this key either.
+        message.context["destination"] = self._agent_label
         # A metadata/utterance transformer wholesale-replaces message.context
         # (see _apply_utterance_transformers), which could otherwise let a
         # config-opt-in transformer plugin move this message into another
@@ -3141,7 +4273,7 @@ class HiveMindListenerProtocol:
                                       client: HiveMindClientConnection
                                       ) -> Optional[Message]:
         """Run the utterance + metadata transformer chains on an inbound
-        ``recognizer_loop:utterance`` message.
+        utterance message (either name in ``UTTERANCE_TOPICS``).
 
         Returns the (possibly rewritten) message, or ``None`` when a
         transformer canceled the utterance — in that case the terminal
@@ -3179,7 +4311,7 @@ class HiveMindListenerProtocol:
     def _send_policy_denied(self, client: HiveMindClientConnection,
                              message: Message, verdict) -> None:
         """Inform a client that an admission policy denied their message."""
-        self._send_denied(client, getattr(message, "msg_type", None),
+        self._send_denied(client, message.msg_type,
                           verdict.code, verdict.reason, verdict.data)
 
     def _send_backend_unavailable(self, client: HiveMindClientConnection,

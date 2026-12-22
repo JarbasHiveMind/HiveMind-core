@@ -5,6 +5,7 @@ import dataclasses
 from os.path import isfile
 import ipaddress
 import socket
+import sys
 import threading
 import time
 from typing import Callable, Mapping, Optional, Type
@@ -24,6 +25,22 @@ from hivemind_core.database import ClientDatabase
 from hivemind_core.protocol import HiveMindListenerProtocol, ClientCallbacks
 from hivemind_plugin_manager import AgentProtocolFactory, NetworkProtocolFactory, BinaryDataHandlerProtocolFactory
 from hivemind_plugin_manager.protocols import BinaryDataHandlerProtocol
+
+#: The package that provides each network transport hivemind-core enables by
+#: default. The entry point name is not the name a user installs.
+_TRANSPORT_PACKAGES = {
+    "hivemind-websocket-plugin": "hivemind-websocket-protocol",
+    "hivemind-http-plugin": "hivemind-http-protocol",
+}
+
+
+def _missing_transport_message(name: str) -> str:
+    """The one log line for a transport that is enabled but not installed."""
+    package = _TRANSPORT_PACKAGES.get(name)
+    install = f"install {package}" if package else "install the package that provides it"
+    return (f"network transport '{name}' is enabled in server.json "
+            f"(network_protocol) but is not installed: {install}, or remove "
+            f"'{name}' from network_protocol. The other transports still start.")
 
 
 def get_agent_protocol():
@@ -47,13 +64,17 @@ _LOOPBACK = {"127.0.0.1", "::1", "localhost", "localhost.localdomain"}
 _WILDCARD = {"", "0.0.0.0", "::", "*"}
 
 
-def _is_this_machine(host: str) -> bool:
-    """Whether ``host`` names the machine this node runs on."""
-    host = str(host).strip().lower().strip("[]")
+def _host_name(host: str) -> str:
+    host = str(host).strip().lower()
     for scheme in ("ws://", "wss://", "http://", "https://"):
         if host.startswith(scheme):
             host = host[len(scheme):]
-    host = host.rstrip("/")
+    return host.rstrip("/").strip("[]")
+
+
+def _is_this_machine(host: str) -> bool:
+    """Whether ``host`` names the machine this node runs on."""
+    host = _host_name(host)
     if host in _LOOPBACK or host in _WILDCARD:
         return True
     if host == socket.gethostname().lower():
@@ -62,6 +83,20 @@ def _is_this_machine(host: str) -> bool:
         return ipaddress.ip_address(socket.gethostbyname(host)).is_loopback
     except (socket.gaierror, ValueError, UnicodeError):
         return False
+
+
+def _host_addresses(host: str) -> set:
+    """Resolve an endpoint for comparison with a specific-interface listener."""
+    host = _host_name(host)
+    try:
+        return {ipaddress.ip_address(host)}
+    except ValueError:
+        pass
+    try:
+        return {ipaddress.ip_address(address[4][0])
+                for address in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)}
+    except (socket.gaierror, ValueError, UnicodeError):
+        return set()
 
 
 def own_listener_for(host: str, port: int, network_protocol: Mapping) -> Optional[str]:
@@ -78,15 +113,23 @@ def own_listener_for(host: str, port: int, network_protocol: Mapping) -> Optiona
     so ``127.0.0.1`` reaches it just as ``0.0.0.0`` would: the comparison is
     "same machine and same port", not "same host string".
     """
-    if not _is_this_machine(host):
-        return None
+    local_host = _is_this_machine(host)
     for name, conf in network_protocol.items():
         if not isinstance(conf, Mapping) or conf.get("port") is None:
             continue
-        if int(conf["port"]) != int(port):
+        try:
+            listener_port = int(conf["port"])
+        except (TypeError, ValueError):
+            # not a port anything listens on; a transport that is not
+            # installed is skipped later and must not abort startup here
+            continue
+        if listener_port != int(port):
             continue
         listener_host = str(conf.get("host", "")).strip().lower()
-        if listener_host in _WILDCARD or _is_this_machine(listener_host):
+        if local_host and (listener_host in _WILDCARD or _is_this_machine(listener_host)):
+            return name
+        if listener_host not in _WILDCARD and (
+                _host_addresses(host) & _host_addresses(listener_host)):
             return name
     return None
 
@@ -183,7 +226,8 @@ class HiveMindService:
     """
     hm_protocol: Type[HiveMindListenerProtocol] = HiveMindListenerProtocol
 
-    identity: NodeIdentity = dataclasses.field(default_factory=NodeIdentity)
+    identity: NodeIdentity = dataclasses.field(
+        default_factory=lambda: NodeIdentity(app_name="hivemind-core"))
     db: ClientDatabase = dataclasses.field(default_factory=ClientDatabase)
     callbacks: ClientCallbacks = dataclasses.field(default_factory=ClientCallbacks)
 
@@ -259,7 +303,7 @@ class HiveMindService:
         if not cfg.get("enabled", False):
             return
 
-        # hivemind-rendezvous 2.0.0a1 (PR #14) switched from keying mailboxes
+        # hivemind-rendezvous 2.0.0a1 switched from keying mailboxes
         # by the recipient's public key to keying them by the authenticated
         # access key, which is what this protocol passes to mailbox.handle().
         # An older package silently accepts deposits under the wrong key and
@@ -450,6 +494,15 @@ class HiveMindService:
         for plug_name, plug_conf in get_server_config()["network_protocol"].items():
             try:
                 network_class = NetworkProtocolFactory.get_class(plug_name)
+            except KeyError:
+                # not installed: the factory's KeyError is expected here, and a
+                # traceback would read as a crash; say what to install instead
+                LOG.error(_missing_transport_message(plug_name))
+                continue
+            except Exception:  # noqa: BLE001 - any other load failure keeps its traceback
+                LOG.exception(f"Failed to load plugin '{plug_name}'")
+                continue
+            try:
                 LOG.info(f"Network protocol: {network_class.__name__}")
                 protos.append(network_class(hm_protocol=hm_protocol, config=plug_conf))
             except Exception:
@@ -464,9 +517,29 @@ class HiveMindService:
 
         self._run_network_protocols(protos)
 
-        self._start_presence()
-        wait_for_exit_signal()  # block until ctrl+c
-
-        self._stop_presence()
-        self._stop_upstream()
-        self._status.set_stopping()
+        try:
+            self._start_presence()
+            wait_for_exit_signal()  # block until ctrl+c
+        finally:
+            # Every cleanup action runs, whatever the ones before it did. As
+            # three bare statements the first to raise skipped the rest, and
+            # with no `finally` at all anything raised by _start_presence or
+            # wait_for_exit_signal skipped all three -- leaving a service that
+            # still advertised itself over zeroconf and still reported ready
+            # while it was gone.
+            #
+            # A cleanup failure never replaces the failure that brought us
+            # here: while an exception is already propagating it is logged and
+            # dropped, so the original traceback survives. On the ordinary path
+            # there is nothing to protect, so the first one is raised.
+            unwinding = sys.exc_info()[0] is not None
+            failures = []
+            for action in (self._stop_presence, self._stop_upstream,
+                           hm_protocol.shutdown, self._status.set_stopping):
+                try:
+                    action()
+                except Exception as error:  # noqa: BLE001 - see above
+                    LOG.exception(f"Shutdown step {action.__name__} failed")
+                    failures.append(error)
+            if failures and not unwinding:
+                raise failures[0]

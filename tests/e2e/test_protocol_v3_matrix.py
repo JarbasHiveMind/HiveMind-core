@@ -14,6 +14,8 @@ There is no v1/v2 handshake left in this node (flag day, HIVEMIND-CRYPTO-1
 outright, never silently downgraded.
 """
 
+import os
+import tempfile
 import time
 from unittest.mock import patch
 
@@ -22,11 +24,16 @@ from ovos_bus_client.message import Message
 from websocket import ABNF
 
 import hivemind_core.protocol as server_protocol
+from json_database import JsonStorage
 from hivemind_bus_client.client import HiveMessageBusClient
 from hivemind_bus_client.identity import NodeIdentity
 from hivemind_bus_client.message import HiveMessage, HiveMessageType
 from hivemind_bus_client.protocol import HiveMindSlaveProtocol
 from hivescope import TopologyBuilder
+
+
+# one file per client name: a reconnect reuses its Noise static key
+_IDENTITY_DIR = tempfile.mkdtemp(prefix="hm-v3-matrix-")
 
 
 def _wait_for(condition, timeout: float = 10.0, interval: float = 0.05) -> bool:
@@ -42,7 +49,8 @@ def _make_client(url, key, password, name="v3-matrix-client",
                  max_protocol_version=3):
     host, port = url.replace("ws://", "").rstrip("/").split(":")
     port = int(port)
-    identity = NodeIdentity()
+    identity = NodeIdentity(identity_file=JsonStorage(
+        os.path.join(_IDENTITY_DIR, f"{name}.json")))
     identity.access_key = key
     identity.password = password
     identity.default_master = f"ws://{host}"
@@ -240,7 +248,7 @@ def test_replayed_v3_transport_message_is_rejected():
         # replay the captured ciphertext verbatim on the raw websocket:
         # the server's receive nonce has moved on, AEAD fails, the message
         # is rejected and the server tears the session down (CRYPTO-1
-        # §3.4.5). The client then auto-reconnects and completes a FRESH
+        # §3.5). The client then auto-reconnects and completes a FRESH
         # handshake, so observe the teardown as a replaced Noise transport
         # (new CipherStates), not as a permanently absent peer.
         old_transport = client.noise_transport

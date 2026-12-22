@@ -2,9 +2,13 @@
 # Copyright (C) 2026 Casimiro Ferreira
 # SPDX-License-Identifier: Apache-2.0
 import os.path
+from contextlib import contextmanager
+from pathlib import Path
 from typing import Mapping, Optional
 
-from json_database import JsonStorageXDG
+from hivemind_plugin_manager import HiveMindPluginTypes, find_plugins
+import click
+from json_database import JsonStorageXDG, load_commented_json
 from ovos_utils.log import LOG
 from ovos_utils.xdg_utils import xdg_config_home, xdg_data_home
 
@@ -79,7 +83,7 @@ _DEFAULT = {
                              "cert_name": "hivemind"
                          }},
     # policy admission chain — evaluated for every client message before
-    # injection into the agent bus. See HiveMind-core#85.
+    # injection into the agent bus.
     #
     # The chain is ALWAYS fail-closed: any unhandled exception in a
     # policy becomes Verdict.deny("policy_error", ...). No knob.
@@ -133,6 +137,14 @@ _DEFAULT = {
     # client" stays accurate while cutting that write rate drastically. Set
     # to 0 to write on every message (disables throttling entirely).
     "last_seen_update_interval": 60,
+
+    # Rate limit for failed handshakes (HIVEMIND-CRYPTO-1 §3.4). After this
+    # many failures inside the window, the node refuses new handshakes from
+    # the same access key or source IP until the window passes. 0 disables
+    # that limit. A successful handshake does not reset either count.
+    "handshake_failures_per_key": 5,
+    "handshake_failures_per_ip": 20,
+    "handshake_failure_window": 60,
 }
 
 
@@ -157,14 +169,125 @@ def _default_database() -> dict:
             module: {"name": "clients", "subfolder": "hivemind-core"}}
 
 
+def _first_run_defaults(defaults: dict) -> dict:
+    """The defaults written to server.json on the first run.
+
+    ``network_protocol`` keeps only the transports that are installed. Its
+    sub-keys are the set of enabled transports, and hivemind-core depends only
+    on the WebSocket one: writing ``hivemind-http-plugin`` without
+    ``hivemind-http-protocol`` installed made every start log a missing
+    transport. ``_DEFAULT`` and an existing server.json are not changed.
+    """
+    try:
+        installed = find_plugins(HiveMindPluginTypes.NETWORK_PROTOCOL)
+    except Exception:  # noqa: BLE001 - never block the first write
+        LOG.exception("could not list the installed network transports; "
+                      "writing every default transport")
+        return defaults
+    enabled = {name: conf for name, conf in defaults["network_protocol"].items()
+               if name in installed}
+    if not enabled:
+        return defaults
+    skipped = [name for name in defaults["network_protocol"] if name not in enabled]
+    if skipped:
+        LOG.info(f"first run: not enabling network transports that are not "
+                 f"installed: {skipped}")
+    return {**defaults, "network_protocol": enabled}
+
+
+class ServerConfigError(click.ClickException):
+    """server.json exists but cannot be read; it is never overwritten."""
+
+
+def _read_server_config() -> JsonStorageXDG:
+    """Read the saved configuration without repairing it or writing defaults."""
+    folder = xdg_config_home()
+    path = os.path.join(folder, "hivemind-core", "server.json")
+    parsed = None
+    if os.path.isfile(path):
+        # Parse once and store only what was parsed: the storage's own load
+        # can see a file an editor has truncated mid-save.
+        try:
+            parsed = load_commented_json(path)
+        except OSError as e:
+            raise ServerConfigError(
+                f"{path} cannot be read ({e!r}); it has not been "
+                f"modified.") from e
+        except Exception as e:  # noqa: BLE001 - any parse failure
+            raise ServerConfigError(
+                f"{path} is not valid JSON ({e!r}). Fix the file or "
+                f"remove it to start from defaults; it has not been "
+                f"modified.") from e
+        if not isinstance(parsed, dict):
+            raise ServerConfigError(
+                f"{path} must hold a JSON object, not "
+                f"{type(parsed).__name__}. Fix the file or remove it to "
+                f"start from defaults; it has not been modified.")
+    db = JsonStorageXDG("server", xdg_folder=folder, subfolder="hivemind-core")
+    if parsed is not None:
+        db.clear()
+        db.update(parsed)
+    return db
+
+
+def _config_contents(path: Path) -> Optional[bytes]:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+@contextmanager
+def edit_server_config():
+    """Edit saved values, initializing a missing file only at the final save.
+
+    Reject edits made since the initial read. This is optimistic detection,
+    not a lock on external editors: operators must serialize manual edits.
+    """
+    path = Path(xdg_config_home()) / "hivemind-core" / "server.json"
+    try:
+        original = _config_contents(path)
+        db = _read_server_config()
+        if original is None:
+            db.clear()
+            db.update(_first_run_defaults({**_DEFAULT, "database": _default_database()}))
+        elif "network_protocol" not in db:
+            db["network_protocol"] = _first_run_defaults(_DEFAULT)["network_protocol"]
+        yield db
+        if _config_contents(path) != original:
+            raise ServerConfigError(
+                f"{path} changed while editing; no changes were saved. "
+                "Retry after the other editor has finished.")
+        if original and any(line.lstrip().startswith((b"//", b"#"))
+                            for line in original.splitlines()):
+            click.echo(f"Warning: saving {path} removes its JSON comments. "
+                       "Edit the file manually to preserve comments.", err=True)
+        db.store()
+    except OSError as e:
+        raise ServerConfigError(f"Could not save {path}: {e}") from e
+
+
 def get_server_config() -> JsonStorageXDG:
-    """from ~/.config/hivemind-core/server.json """
+    """Read ~/.config/hivemind-core/server.json and fill runtime defaults.
+
+    Raises ``ServerConfigError`` when an existing file does not parse,
+    including an empty file, without replacing the operator's settings.
+    """
     defaults = {**_DEFAULT, "database": _default_database()}
-    db = JsonStorageXDG("server",
-                          xdg_folder=xdg_config_home(),
-                          subfolder="hivemind-core")
+    db = _read_server_config()
     if not os.path.isfile(db.path):
-        db.merge(defaults)
+        db.merge(_first_run_defaults(defaults))
+        db.store()
+    elif not isinstance(db.get("network_protocol"), dict):
+        # a server.json without a transport block, or with a value that is not
+        # one, gets the transports a first run would have written
+        if "network_protocol" in db:
+            LOG.warning(
+                f"server.json 'network_protocol' is "
+                f"{type(db['network_protocol']).__name__}, not a block of "
+                f"settings — writing the installed transports in its place."
+            )
+        db["network_protocol"] = _first_run_defaults(defaults)["network_protocol"]
         db.store()
     # ensure all top level keys are present
     for k, v in defaults.items():
@@ -206,19 +329,6 @@ def get_server_config() -> JsonStorageXDG:
     # satellites included. Deep-merge it against the defaults, like the policy
     # block above, so every sub-key is always present.
     db["upstream"] = upstream_config(db)
-    # `network_protocol` is only backfilled sub-key by sub-key above, so a
-    # hand-edited `null` (or any other non-dict) survives untouched and
-    # `.items()` at the use site (`HiveMindService`) raises AttributeError
-    # before the graceful "no network protocols" exit path ever runs.
-    # Fall back to the default block, like the policy/upstream blocks above.
-    if not isinstance(db.get("network_protocol"), dict):
-        if "network_protocol" in db:
-            LOG.warning(
-                f"server.json 'network_protocol' is "
-                f"{type(db['network_protocol']).__name__}, not a block of "
-                f"settings — using the defaults."
-            )
-        db["network_protocol"] = dict(_DEFAULT["network_protocol"])
     return db
 
 

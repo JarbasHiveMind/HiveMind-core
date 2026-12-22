@@ -1,10 +1,10 @@
 """Unauthenticated INTERCOM must be refused when the hub requires crypto.
 
-``handle_intercom_message`` verifies the origin RSA signature (CRYPTO-1 §5)
+``handle_intercom_message`` verifies the origin RSA signature (CRYPTO-1 §4)
 only on the signed-envelope branch (``{"ciphertext": ...}``). The two sibling
 branches — an inner ``HiveMessage`` payload, and a plain dict payload — used
 to dispatch the inner message to the bus with no origin authentication at
-all, so omitting the ``ciphertext`` field walked straight past the §5 check.
+all, so omitting the ``ciphertext`` field walked straight past the §4 check.
 
 Every session on the hub is encrypted (the v3 Noise handshake is the sole
 transport crypto), so an unauthenticated INTERCOM is always dropped — and,
@@ -12,6 +12,7 @@ being dropped, is not relayed to peers or escalated upstream.
 """
 
 import tempfile
+from pathlib import Path
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -30,17 +31,19 @@ def _make_protocol():
     return HiveMindListenerProtocol(agent_protocol=agent, db=db)
 
 
-def _real_key_identity(pubkey, privkey_pem):
-    """Identity backed by a real RSA key file.
+def _real_key_identity(pubkey, privkey_pem, directory):
+    """Identity backed by a real RSA key file, written inside *directory*.
 
     ``HiveMindClientConnection`` builds an RSA HandShake from
     ``identity.private_key`` on construction, so it must be a usable key path.
+
+    *directory* is required, and the caller owns its removal so that the key
+    file is not left in the shared tmp.
     """
-    handle = tempfile.NamedTemporaryFile("w", suffix=".pem", delete=False)
-    handle.write(privkey_pem)
-    handle.close()
+    keyfile = Path(directory) / "node.pem"
+    keyfile.write_text(privkey_pem)
     identity = MagicMock()
-    identity.private_key = handle.name
+    identity.private_key = str(keyfile)
     identity.public_key = pubkey
     return identity
 
@@ -70,7 +73,12 @@ class TestUnauthenticatedIntercomRefused(unittest.TestCase):
 
     def setUp(self):
         self.proto = _make_protocol()
-        self.proto.identity = _real_key_identity(self.server_pub, self.server_priv)
+        # TemporaryDirectory removes itself, and addCleanup runs it whatever
+        # the test does, including an error inside this setUp after this line.
+        keydir = tempfile.TemporaryDirectory()
+        self.addCleanup(keydir.cleanup)
+        self.proto.identity = _real_key_identity(
+            self.server_pub, self.server_priv, keydir.name)
         self.proto.handle_bus_message = MagicMock()
         self.proto._upstream_hm = MagicMock()
         self.client = _make_client(self.proto)
@@ -87,8 +95,21 @@ class TestUnauthenticatedIntercomRefused(unittest.TestCase):
         assert self.client.peer in mock_log.warning.call_args[0][0]
 
     def test_plaintext_dict_intercom_is_dropped(self):
+        # A plain JSON object, which is what the name has always promised.
+        # This passed ``_inner_bus().serialize()`` until hivemind-bus-client
+        # 1.2.4a1, and that is a STRING: the constructor now refuses one,
+        # because parsing it there would reapply, one level down, the repair
+        # ``from_wire`` refuses (HIVEMIND-MSG-1 §4). A string payload can no
+        # longer exist in a HiveMessage anywhere, so the old shape was not a
+        # weaker case to cover, it was an unreachable one.
+        #
+        # The property is unchanged and does not depend on the shape:
+        # ``handle_intercom_message`` drops any payload that is not a dict
+        # carrying "ciphertext", so an unsigned frame is refused whatever it
+        # holds.
         frame = HiveMessage(HiveMessageType.INTERCOM,
-                            payload=_inner_bus().serialize())
+                            payload={"type": "speak",
+                                     "data": {"utterance": "hi"}})
         with patch("hivemind_core.protocol.LOG") as mock_log:
             handled = self.proto.handle_intercom_message(frame, self.client)
         self._assert_dropped(handled, mock_log)

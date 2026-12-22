@@ -31,8 +31,8 @@ def _single():
 def _relay_chain():
     b = TopologyBuilder()
     m = b.add_master("M0")
-    m.register_satellite("relay-key", password="relay-pw")
-    master_side = b.add_relay("R0", upstream=m).listener
+    master_side = b.add_relay("R0", upstream=m,
+                              allowed_types=["recognizer_loop:utterance"]).listener
     master_side.register_satellite("sat-key", password="sat-pw",
                                    allowed_types=["recognizer_loop:utterance"])
     b.add_satellite("S0", upstream=master_side, allowed_types=["recognizer_loop:utterance"])
@@ -55,6 +55,22 @@ def _answer(master, sentences, delay=0.0):
         else:
             _emit()
     master.agent_protocol.bus.on("recognizer_loop:utterance", _responder)
+
+
+def _spoken(satellite, msg_type, timeout):
+    """The utterances of the speak frames *satellite* received, once any arrived.
+
+    ``wait_for`` returns the newest matching record, which is the stream-end
+    frame when the stream finishes before the waiter reads the recorder, so a
+    test reads the speak frames from ``received`` instead."""
+    def frames():
+        return [r.payload["payload"]["data"]["utterance"]
+                for r in satellite.recorder.received(msg_type, direction="in")
+                if "utterance" in r.payload["payload"]["data"]]
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline and not frames():
+        time.sleep(0.02)
+    return frames()
 
 
 def test_query_streams_multiple_chunks():
@@ -80,8 +96,9 @@ def test_query_async_agent_answer_is_collected():
         s = b.get_satellite("S0")
         s.send(HiveMessage(HiveMessageType.QUERY, payload=_utt(),
                            metadata={"query_id": "q2", "originator_peer": s.peer}))
-        recv = s.recorder.wait_for(HiveMessageType.QUERY.value, direction="in", timeout=4.0)
-        assert recv is not None, "async agent answer never reached the satellite"
+        spoken = _spoken(s, HiveMessageType.QUERY.value, timeout=4.0)
+        assert spoken == ["the async answer"], \
+            "async agent answer never reached the satellite"
     finally:
         b.stop_all()
 
@@ -95,8 +112,9 @@ def test_query_escalates_up_the_relay_chain():
         s = b.get_satellite("S0")
         s.send(HiveMessage(HiveMessageType.QUERY, payload=_utt(),
                            metadata={"query_id": "q3", "originator_peer": s.peer}))
-        recv = s.recorder.wait_for(HiveMessageType.QUERY.value, direction="in", timeout=6.0)
-        assert recv is not None, "escalated QUERY answer never routed back to S0"
+        spoken = _spoken(s, HiveMessageType.QUERY.value, timeout=15.0)
+        assert spoken == ["answered upstream"], \
+            "escalated QUERY answer never routed back to S0"
     finally:
         b.stop_all()
 
@@ -120,10 +138,10 @@ def _two_relay_chain():
     answers; the response then routes back down through R1 and R2 to S0."""
     b = TopologyBuilder()
     m = b.add_master("M0")
-    m.register_satellite("r1-key", password="p")
-    r1_master = b.add_relay("R1", upstream=m).listener
-    r1_master.register_satellite("r2-key", password="p")
-    r2_master = b.add_relay("R2", upstream=r1_master).listener
+    r1_master = b.add_relay("R1", upstream=m,
+                            allowed_types=["recognizer_loop:utterance"]).listener
+    r2_master = b.add_relay("R2", upstream=r1_master,
+                            allowed_types=["recognizer_loop:utterance"]).listener
     r2_master.register_satellite("sat-key", password="p",
                                  allowed_types=["recognizer_loop:utterance"])
     b.add_satellite("S0", upstream=r2_master,
@@ -139,9 +157,8 @@ def test_query_traverses_two_relays_only_third_answers():
         s = b.get_satellite("S0")
         s.send(HiveMessage(HiveMessageType.QUERY, payload=_utt(),
                            metadata={"query_id": "q-deep", "originator_peer": s.peer}))
-        recv = s.recorder.wait_for(HiveMessageType.QUERY.value,
-                                   direction="in", timeout=12.0)
-        assert recv is not None, \
+        spoken = _spoken(s, HiveMessageType.QUERY.value, timeout=25.0)
+        assert spoken == ["answered at the top after two hops"], \
             "QUERY answered at M0 never routed back through R1+R2 to S0"
     finally:
         b.stop_all()

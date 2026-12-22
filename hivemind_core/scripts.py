@@ -1,7 +1,9 @@
 # hivemind-core
 # Copyright (C) 2026 Casimiro Ferreira
 # SPDX-License-Identifier: Apache-2.0
+import ipaddress
 import os
+import socket
 from typing import Optional
 
 import click
@@ -14,7 +16,7 @@ from hivemind_plugin_manager.database import Client
 
 from hivemind_core.database import ClientDatabase
 from hivemind_core.service import HiveMindService
-from hivemind_core.config import get_server_config
+from hivemind_core.config import edit_server_config, get_server_config
 
 
 def parse_client_metadata(metadata):
@@ -111,6 +113,73 @@ def listen():
 
 
 @hmcore_cmds.command(
+    help="Save the local bind address for enabled HTTP and WebSocket listeners. "
+         "Restart the hub to apply it.",
+    name="set-bind-host",
+)
+@click.argument("host")
+@click.option("--force", is_flag=True,
+              help="Skip the local bind check for an address available only later or in another network namespace.")
+def set_bind_host(host, force):
+    """Change listener addresses without changing ports or enabling transports."""
+    try:
+        address = ipaddress.ip_address(host)
+        # listeners open IPv6 sockets with IPV6_V6ONLY, which cannot bind ::ffff:a.b.c.d
+        if address.version == 6 and address.ipv4_mapped:
+            address = address.ipv4_mapped
+        host = str(address)
+    except ValueError as e:
+        raise click.BadParameter(
+            "use a local IPv4 or IPv6 address, such as 10.2.0.1 or ::1; "
+            "subnets, URLs, and port numbers are not bind addresses",
+            param_hint="HOST",
+        ) from e
+
+    if not force:
+        family = socket.AF_INET if address.version == 4 else socket.AF_INET6
+        try:
+            with socket.socket(family, socket.SOCK_STREAM) as probe:
+                endpoint = (host, 0)
+                if getattr(address, "scope_id", None):
+                    # a (host, port) pair drops the zone of fe80::1%eth0
+                    endpoint = socket.getaddrinfo(
+                        host, 0, family, socket.SOCK_STREAM, 0,
+                        socket.AI_NUMERICHOST)[0][4]
+                probe.bind(endpoint)
+        except OSError as e:
+            raise click.ClickException(
+                f"Cannot bind to {host} in this network namespace: {e}. "
+                "Choose an available local address, or use --force to configure "
+                "an address for later use. No configuration was saved.") from e
+
+    with edit_server_config() as cfg:
+        protocols = cfg.get("network_protocol")
+        if not isinstance(protocols, dict):
+            raise click.ClickException(
+                "network_protocol must be a JSON object; "
+                "fix server.json before changing its bind address.")
+        listeners = [name for name in ("hivemind-websocket-plugin",
+                                       "hivemind-http-plugin")
+                     if name in protocols]
+        if not listeners:
+            raise click.ClickException(
+                "No HTTP or WebSocket listener is enabled in network_protocol. "
+                "Enable a transport in server.json first.")
+        for name in listeners:
+            if not isinstance(protocols[name], dict):
+                raise click.ClickException(
+                    f"network_protocol.{name} must be a JSON object; "
+                    "fix server.json before changing its bind address.")
+
+        cfg["network_protocol"] = {
+            name: {**settings, "host": host} if name in listeners else settings
+            for name, settings in protocols.items()
+        }
+    click.echo(f"Saved bind address {host} for {', '.join(listeners)} "
+               f"in {cfg.path}. Restart the hub to apply it.")
+
+
+@hmcore_cmds.command(
     help="Derive the 32-byte v3 Noise PSK for provisioning a constrained client "
          "(microcontroller) that cannot run argon2id on-device.",
     name="derive-psk",
@@ -123,7 +192,7 @@ def derive_psk(password, node_id):
     """Print the hex-encoded 32-byte Noise PSK to flash onto a constrained device.
 
     Equals ``argon2id(password, SHA-256(node_id))`` — identical to what a capable
-    peer derives at connect time (HIVEMIND-CRYPTO-1 §3.4.4), so the two
+    peer derives at connect time (HIVEMIND-CRYPTO-1 §3.4), so the two
     interoperate with no server-side distinction.
     """
     from poorman_handshake.noise import derive_psk as _derive
@@ -139,13 +208,27 @@ def derive_psk(password, node_id):
 @click.option("--allow-weak-password", is_flag=True, default=False,
               help="Skip the password-strength check (not recommended). By default a "
                    "guessable/low-entropy --password is refused.")
-def add_client(name, access_key, password, admin, metadata, allow_weak_password):
+@click.option("--allow", "allow_types", multiple=True, required=False, type=str,
+              metavar="<type>",
+              help="Message type the new client MAY send upward. Repeatable. "
+                   "Without it the client starts with an empty whitelist and is "
+                   "denied on every message until types are granted.")
+def add_client(name, access_key, password, admin, metadata, allow_weak_password,
+               allow_types):
     """Add a client, generating any credential the operator did not supply.
 
     The access key admits the client; the password derives the v3 Noise PSK
     (HIVEMIND-CRYPTO-1 §3.4). Those are the only two credentials — the Noise
     handshake is the sole key exchange, so there is no pre-shared crypto key.
+
+    A new client, admin or not, starts with an empty allowed_types whitelist
+    (deny-by-default, HIVEMIND-POLICY-1 §4) unless --allow names the types it
+    may send. --allow grants exactly the types given, and nothing else.
     """
+    if any(not t.strip() for t in allow_types):
+        raise click.BadParameter("a message type cannot be empty", param_hint="--allow")
+    if any(t != "".join(t.split()) for t in allow_types):
+        raise click.BadParameter("a message type cannot contain white space", param_hint="--allow")
     # Ban low-entropy, guessable passwords at ingestion time. Only a
     # user-supplied password is checked — an auto-generated one is always
     # high-entropy. The runtime handshake re-checks as a backstop (see
@@ -178,8 +261,12 @@ def add_client(name, access_key, password, admin, metadata, allow_weak_password)
                 )
         name = name or f"HiveMind-Node-{db.total_clients()}"
         print(f"Database backend: {db.db.__class__.__name__}")
+        # exactly the types the operator passed, each once; none means an
+        # empty whitelist. A repeat would survive one blacklist-msg.
+        granted = list(dict.fromkeys(allow_types))
         success = db.add_client(name, access_key, password=password,
-                                admin=admin, metadata=client_metadata)
+                                admin=admin, metadata=client_metadata,
+                                allowed_types=granted)
         if not success:
             raise ValueError(f"Error adding User to database: {name}")
 
@@ -197,11 +284,14 @@ def add_client(name, access_key, password, admin, metadata, allow_weak_password)
         if client_metadata is not None:
             print("Metadata:", json.dumps(user.metadata, sort_keys=True, ensure_ascii=False))
 
+        print("Allowed Message Types:", ", ".join(user.allowed_types) or "(none — the client is DENIED on every message)")
         if not user.allowed_types:
             print(
                 "\nNOTE: Allowed message types is empty — this client will be DENIED on every message.\n"
                 "      Grant access explicitly, e.g.:\n"
-                f"      hivemind-core allow-msg recognizer_loop:utterance {user.client_id}\n"
+                f"      hivemind-core allow-msg ovos.utterance.handle recognizer_loop:utterance {user.client_id}\n"
+                "      (a client is admitted on the exact topic it sends: ovos.utterance.handle is\n"
+                "      the current name, recognizer_loop:utterance the legacy one)\n"
                 "      (admin status does not exempt a client from the message type whitelist)"
             )
 
@@ -244,7 +334,7 @@ def reset_noise_pin(node_id):
     """Clear the TOFU-pinned Noise static key for one client.
 
     The pin is what stops an unknown key answering for a known client
-    (CRYPTO-1 §3.4.5), so the node refuses any protocol v3 handshake whose
+    (CRYPTO-1 §3.5), so the node refuses any protocol v3 handshake whose
     static key contradicts it. A client that legitimately lost its key —
     reinstalled, reflashed, moved to new hardware, or rebuilt its identity
     file — therefore cannot reconnect at all, and before this command the
@@ -375,21 +465,46 @@ def export_clients(path):
         print(CSV)
 
 
-@hmcore_cmds.command(help="Allow a message type to be sent from a client.", name="allow-msg")
-@click.argument("msg_type", required=True, type=str)
-@click.argument("node_id", required=False, type=str)
-def allow_msg(msg_type, node_id):
+@hmcore_cmds.command(help="Allow message types to be sent from a client.", name="allow-msg")
+@click.argument("args", required=True, type=str, nargs=-1)
+def allow_msg(args):
+    """Grant message types to a client. Accepts several types in one call.
+
+    ``allow-msg <type> [node_id]`` grants one type; with no node_id it
+    prompts for the client, as before. ``allow-msg <type> <type>... <node_id>``
+    grants several: with two or more arguments the last one MUST be a known
+    client id or access key. If it is not, nothing is granted. This command
+    writes permissions, so a mistyped target fails closed instead of falling
+    back to the prompt, which on a one-client hub picks that client without
+    asking and would store the typo as a message type.
+    """
+    types = list(args)
+    if any(not t.strip() for t in types):
+        print("A message type cannot be empty; nothing was granted.")
+        return
+    if any(t != "".join(t.split()) for t in types):
+        print("A message type cannot contain white space; nothing was granted.")
+        return
     with ClientDatabase() as db:
-        client = resolve_client(db, node_id)
+        if len(types) == 1:
+            client = resolve_client(db, None)
+        else:
+            client = resolve_client(db, types.pop())
         if client is None:
             print("Invalid Node ID!")
             return
-        if msg_type in client.allowed_types:
-            print(f"Client {client.name} already allowed '{msg_type}'")
-            exit()
-        client.allowed_types.append(msg_type)
+        # each type once: a repeat in one call would store two copies, and
+        # one blacklist-msg would then leave the type granted
+        new = [t for t in dict.fromkeys(types) if t not in client.allowed_types]
+        for t in new:
+            client.allowed_types.append(t)
         db.update_item(client)
-        print(f"Allowed '{msg_type}' for {client.name}")
+        name = client.name
+        for t in new:
+            print(f"Allowed '{t}' for {name}")
+        for t in dict.fromkeys(types):
+            if t not in new:
+                print(f"Client {name} already allowed '{t}'")
 
 
 @hmcore_cmds.command(help="Blacklist a message type from a client.", name="blacklist-msg")
@@ -404,7 +519,9 @@ def blacklist_msg(msg_type, node_id):
         if msg_type not in client.allowed_types:
             print(f"Client '{client.name}' message already blacklisted: '{msg_type}'")
             return
-        client.allowed_types.remove(msg_type)
+        # remove every copy: a row written before repeats were refused can
+        # hold the type twice (HIVEMIND-POLICY-1 §4, a revocation takes effect)
+        client.allowed_types = [t for t in client.allowed_types if t != msg_type]
         db.update_item(client)
         print(f"Blacklisted '{msg_type}' for {client.name}")
 
