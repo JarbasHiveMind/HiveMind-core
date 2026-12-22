@@ -54,7 +54,7 @@ class TestIntercomTextOnBinarizeConnection(unittest.TestCase):
         client = _binarize_client()
         client.noise_transport = MagicMock()
         client.noise_transport.send_message.side_effect = (
-            lambda payload, raw_send: raw_send(b"noise-frame"))
+            lambda payload, raw_send, **_: raw_send(b"noise-frame"))
         client.send(_intercom())
         framed = client.noise_transport.send_message.call_args[0][0]
         assert HiveMessage.deserialize(framed).msg_type == HiveMessageType.INTERCOM
@@ -64,7 +64,7 @@ class TestIntercomTextOnBinarizeConnection(unittest.TestCase):
         client = _binarize_client()
         client.noise_transport = MagicMock()
         client.noise_transport.send_message.side_effect = (
-            lambda payload, raw_send: raw_send(b"noise-frame"))
+            lambda payload, raw_send, **_: raw_send(b"noise-frame"))
         client.send(HiveMessage(HiveMessageType.BUS,
                                 payload=Message("speak", {"utterance": "hi"})))
         # a coded type on a binarize connection is framed as binary bytes

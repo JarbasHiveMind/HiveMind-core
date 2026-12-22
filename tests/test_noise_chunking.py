@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 from ovos_bus_client.message import Message
 
 from hivemind_bus_client import HiveMessage, HiveMessageType
+from hivemind_bus_client.message import HiveMindBinaryPayloadType
 from hivemind_bus_client.noise import (
     CHUNK_SIZE,
     NOISE_PATTERN_XX,
@@ -47,10 +48,10 @@ def _make_protocol():
     return HiveMindListenerProtocol(agent_protocol=agent, db=db)
 
 
-def _make_client(protocol, transport):
+def _make_client(protocol, transport, **kwargs):
     client = HiveMindClientConnection(
         key="test-key", send_msg=MagicMock(), disconnect=MagicMock(),
-        hm_protocol=protocol)
+        hm_protocol=protocol, **kwargs)
     client.name = "test-client"
     client.noise_transport = transport
     return client
@@ -97,6 +98,31 @@ class TestCoreSendChunks(unittest.TestCase):
         result = receiver.decode(frames[0])
         self.assertIsNotNone(result)
         self.assertEqual(result.payload.data["utterance"], "hi")
+
+    def _send_binary(self, **kwargs):
+        ta, tb = _pair()
+        proto = _make_protocol()
+        sender = _make_client(proto, ta, **kwargs)
+        receiver = _make_client(proto, tb)
+        audio = bytes(353000)
+        sender.send(HiveMessage(HiveMessageType.BINARY, payload=audio,
+                                bin_type=HiveMindBinaryPayloadType.TTS_AUDIO))
+        frames = [c.args[0] for c in sender.send_msg.call_args_list]
+        decoded = [receiver.decode(f) for f in frames]
+        self.assertEqual(decoded[-1].payload, audio)
+        return frames
+
+    def test_polled_client_gets_full_size_chunks(self):
+        frames = self._send_binary(polled=True)
+        # ceil(353000 / 65000); 65017 = chunk + marker byte + AEAD tag
+        self.assertEqual(len(frames), 6)
+        self.assertEqual(len(frames[0]), 65017)
+
+    def test_websocket_client_gets_a_small_first_chunk(self):
+        frames = self._send_binary()
+        # 8192 + 16384 + 32768, then ceil((353000 - 57344) / 65000) = 5
+        self.assertEqual(len(frames), 8)
+        self.assertEqual(len(frames[0]), 8192 + 17)
 
 
 if __name__ == "__main__":

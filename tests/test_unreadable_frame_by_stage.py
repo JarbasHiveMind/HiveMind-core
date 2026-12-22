@@ -133,7 +133,7 @@ def _make_client(protocol, established: bool):
         # payload door, as an authenticated frame would arrive
         client.noise_transport = MagicMock()
         client.noise_transport.send_message.side_effect = (
-            lambda payload, raw_send: raw_send(payload))
+            lambda payload, raw_send, **_: raw_send(payload))
     return client
 
 
