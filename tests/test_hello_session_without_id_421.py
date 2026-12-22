@@ -102,9 +102,11 @@ def test_two_connections_of_one_identity_get_two_layer1_ids(deserialize_mode):
     _hello(protocol, first, {"lang": "pt-PT"})
     _hello(protocol, second, {"lang": "pt-PT"})
 
-    assert first.session_namespace == second.session_namespace
     assert (_inject_session_id(protocol, first)
-            != _inject_session_id(protocol, second))
+            == f"{first.session_namespace}:conn-a")
+    assert (_inject_session_id(protocol, second)
+            == f"{second.session_namespace}:conn-b")
+    assert first.session_namespace != second.session_namespace
 
 
 @pytest.mark.parametrize("empty_id", [None, "", 0, False, [], 5, True, 3.5,
