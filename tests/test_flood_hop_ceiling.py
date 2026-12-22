@@ -172,3 +172,41 @@ def test_a_second_master_relay_refusal_stays_at_debug(caplog):
 
     info_records = [r for r in caplog.records if r.levelname == "INFO"]
     assert len(info_records) == 1
+
+
+def _cascade(hops: int) -> HiveMessage:
+    inner = HiveMessage(HiveMessageType.BUS, payload=Message("speak", {"utterance": "hi"}))
+    route = [{"source": f"node-{i}", "targets": [f"node-{i + 1}"]} for i in range(hops)]
+    return HiveMessage(HiveMessageType.CASCADE, payload=inner, route=route)
+
+
+def _cascade_node(max_flood_hops: int) -> HiveMindListenerProtocol:
+    node = _make_node(max_flood_hops)
+    node._admit_query_request = MagicMock(return_value=(False, None))
+    node._answer_query_off_loop = MagicMock()
+    node.get_bus = MagicMock()
+    return node
+
+
+def test_a_cascade_past_the_ceiling_is_answered_but_not_forwarded():
+    node = _cascade_node(max_flood_hops=1)
+    node._upstream_hm = MagicMock()
+    assert _fan_out(node, node.handle_cascade_message, _cascade(hops=2)) == 0
+    node._upstream_hm.emit.assert_not_called()
+    node._answer_query_off_loop.assert_called_once()
+
+
+def test_a_cascade_at_the_ceiling_is_forwarded_down_and_up():
+    node = _cascade_node(max_flood_hops=1)
+    node._upstream_hm = MagicMock()
+    assert _fan_out(node, node.handle_cascade_message, _cascade(hops=1)) == 2
+    node._upstream_hm.emit.assert_called_once()
+
+
+def test_a_propagate_past_the_ceiling_is_not_sent_upstream():
+    node = _make_node(max_flood_hops=1)
+    node._upstream_hm = MagicMock()
+    _fan_out(node, node.handle_propagate_message, _propagate(hops=2))
+    node._upstream_hm.emit.assert_not_called()
+    _fan_out(node, node.handle_propagate_message, _propagate(hops=1))
+    node._upstream_hm.emit.assert_called_once()
