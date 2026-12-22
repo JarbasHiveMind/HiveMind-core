@@ -1,31 +1,15 @@
 """Per-connection, identity-scoped Layer-1 session namespace (BRIDGE-1 §4).
 
 A non-admin's declared session_id is NATted at the inbound boundary to
-``f"{namespace}:{declared_id}"``.
+``f"{namespace}:{declared_id}"``. BRIDGE-1 §4 derives that id from "the
+connection's own identity (§3), which the server already guarantees distinct",
+so "two connections that named the same session thus never resolve to the same
+Layer-1 identity". A reconnect is another connection and gets another namespace;
+AGENT-1 §3.2 calls a delayed event for the former one "undeliverable".
 
-THIS FILE SHIPPED WITH #299 ASSERTING THAT THE NAMESPACE SURVIVES A RECONNECT,
-and T-6696 measured that as the defect rather than the feature. Keyed on the
-durable DB row alone, two LIVE connections sharing one access key resolved the
-same declared name to the same Layer-1 session, so the orchestrator merged two
-devices into one conversation. BRIDGE-1 §4 requires the opposite: the id is
-derived from "the connection's own identity (§3), which the server already
-guarantees distinct", and "two connections that named the same session thus
-never resolve to the same Layer-1 identity".
-
-The durability goal is not merely outweighed. AGENT-1 §3.3 forbids selecting a
-receiver "by a shared session namespace", which is the mechanism a
-cross-connection namespace provides, so a response for a session whose
-connection is gone is logged and dropped rather than delivered.
-
-What this file still pins, and what it now pins in the other direction:
-
-- KEPT: the token IDENTIFIES and does not AUTHENTICATE. It is derived from the
-  durable identity and NEVER from the secret access key, and it is node-salted
-  so a session is not linkable across hubs. Both are still true and both are
-  still tested, on ONE connection rather than across two, because two
-  connections are now required to differ.
-- INVERTED: the reconnect cell. It asserted the ids match; it now asserts they
-  differ, with the reason.
+The namespace identifies and does not authenticate. It never derives from the
+secret access key, and it is salted with the node key, so a session is not
+linkable across nodes.
 """
 import threading
 import uuid
@@ -72,12 +56,10 @@ def _make_client(client_id, key="access-key", public_key="node-pubkey-A",
 
 
 def test_session_namespace_does_not_survive_a_reconnect():
-    # INVERTED BY T-6696. This cell asserted the ids MATCH across a reconnect,
-    # which is the property that merged two live connections onto one Layer-1
-    # session. BRIDGE-1 §4 requires per-connection derivation, and AGENT-1 §3.3
-    # forbids delivering to a peer selected by a shared session namespace, so a
-    # response for a gone connection is logged and dropped rather than routed
-    # to whoever now holds that name.
+    # A namespace that outlives its connection is shared by two live connections
+    # of one DB row. BRIDGE-1 §4 requires a per-connection derivation, and
+    # AGENT-1 §3.2 says a shared session namespace does not select the recipient
+    # of a response.
     client = _make_client(client_id=42)
     before = client.session_namespace
     id_before = HiveMindListenerProtocol._layer1_session_id(
@@ -128,7 +110,7 @@ def test_namespace_is_not_the_secret_key():
 def test_namespace_is_node_salted():
     # UNCHANGED PROPERTY, measured differently, and the "and_stable" half of the
     # old name is gone with the durability it named. A session must not be
-    # linkable across hubs: the same client on a different node salt gets a
+    # linkable across nodes: the same client on a different node salt gets a
     # different token. Measured on ONE connection with the salt moved under it,
     # because two connections now differ whatever the salt is.
     client = _make_client(client_id=9, public_key="node-A")
@@ -157,14 +139,14 @@ def test_admin_branch_unchanged():
     assert sid == "default"
 
 
-def test_fallback_to_conn_nonce_without_db():
-    # An unauthenticated/edge client with no DB falls back to conn_nonce
-    # instead of crashing.
+def test_namespace_without_db_is_unique_per_connection():
+    # Without a DB row the nonce alone keeps the namespace unique.
     client = _make_client(client_id=None, db=False)
-    assert client.session_namespace == client.conn_nonce
+    other = _make_client(client_id=None, db=False)
+    assert client.session_namespace != other.session_namespace
     sid = HiveMindListenerProtocol._layer1_session_id(
         client, is_admin=False, declared_id="x")
-    assert sid == f"{client.conn_nonce}:x"
+    assert sid == f"{client.session_namespace}:x"
 
 
 def test_namespace_is_scoped_to_the_durable_client_row():

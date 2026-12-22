@@ -1,29 +1,15 @@
 """Two live connections on one access key never share a Layer-1 session.
 
-T-6696, a regression from #299, found by reviewer-b and confirmed independently
-by this lane. HIVEMIND-BRIDGE-1 §4 states what the Layer-1 session id is derived
-from: "the connection's own identity (§3), which the server already guarantees
-distinct, and the `session_id` the client declared. Namespacing the client's name
-by the connection makes the result unique across all live connections -- two
-connections that chose the same name still get different Layer-1 sessions". The
-inbound MUST follows: "Two connections that named the same session thus never
-resolve to the same Layer-1 identity -- isolation holds by construction, not by
-hoping peers pick distinct names."
+HIVEMIND-BRIDGE-1 §4 derives the Layer-1 session id from "the connection's own
+identity (§3), which the server already guarantees distinct, and the
+`session_id` the client declared", so "two connections that chose the same name
+still get different Layer-1 sessions". A namespace keyed on the DB row alone
+gives both connections one id, and the orchestrator merges their conversations.
+The peer ids stay distinct, so the logs look right while the state is shared.
 
-#299 keyed the namespace on the durable DB row instead, to keep it stable across
-a reconnect. Two satellites sharing one household access key then resolved the
-same declared session name to the same Layer-1 id, and the orchestrator merged
-them into one conversation -- the second peer reading and writing the first's
-state, which is the consequence §4 itself names. The peer ids stayed distinct
-because `handle_hello_message` appends a collision suffix, so replies reached the
-right socket and the logs looked right. That is why it was invisible.
-
-The durability goal is not outweighed here, it is forbidden: HIVEMIND-AGENT-1
-§3.3 says a server "MUST NOT select a different peer to receive the response by
-any identity other than the `destination` -- in particular not by a shared
-session namespace, a shared credential, or a shared site". The clause is §3.3 on
-`architecture` dev today; architecture#35, which folds §3.3's duties into §3.2,
-is still open, and the text of the prohibition is the same in both.
+HIVEMIND-AGENT-1 §3.2 refuses a response recipient selected by anything but the
+`destination`: "A shared session namespace does not select it, a shared
+credential does not, and a shared site does not."
 """
 from unittest.mock import MagicMock
 
@@ -93,7 +79,7 @@ def test_two_live_connections_naming_the_same_session_do_not_collapse():
 
 
 def test_the_connection_level_form_does_not_collapse_either():
-    """Both connections configured the SAME, which is the household case."""
+    """Both connections configured the SAME."""
     protocol = _protocol()
     a = _conn(protocol, "sat", "kitchen")
     b = _conn(protocol, "sat", "kitchen")
@@ -153,7 +139,7 @@ def test_the_namespace_is_not_the_bare_connection_nonce():
 
     ns = a.session_namespace
     assert ns != a.conn_nonce
-    assert len(ns) == 16
+    assert len(ns) == 32
     assert all(c in "0123456789abcdef" for c in ns)
 
 
@@ -161,10 +147,9 @@ def test_a_reconnect_does_not_reuse_the_namespace():
     """Stated as a cell because it is a DELIBERATE behaviour change.
 
     The old token survived a reconnect on purpose, so a replayed message stayed
-    deliverable. That is what merged two live connections. A response for a
-    session whose connection is gone is logged and dropped under AGENT-1 §3.3
-    (architecture#35 would move the duty to §3.2; it is open), which forbids
-    selecting a receiver by a shared session namespace.
+    deliverable. That is what merged two live connections. AGENT-1 §3.2 calls a
+    delayed event addressed to the former identity of a reconnected peer
+    "undeliverable".
     """
     protocol = _protocol()
     first = _conn(protocol, "sat", "kitchen")

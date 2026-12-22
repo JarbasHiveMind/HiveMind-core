@@ -13,10 +13,9 @@ The Layer-1 id is derived as ``f"{session_namespace}:{sess.session_id}"``,
 NOT cached once per connection: session travels per message and the client
 declares it (a peer may re-HELLO with a new session_id, and a bridge like
 the baresip SIP gateway mints a fresh session_id per call on a single,
-long-lived connection). The namespace is the client's durable, identity-
-scoped ``session_namespace`` (see ``test_session_namespace_durability``),
-which keeps two different connections that pick the same declared name apart
-while letting one connection's distinct declared sessions (a fresh call, a
+long-lived connection). The namespace is the ``session_namespace`` of the
+connection (see ``test_session_namespace_is_per_connection``), which keeps two
+different connections that pick the same declared name apart while letting one connection's distinct declared sessions (a fresh call, a
 re-HELLO) stay distinct from each other too.
 """
 from unittest.mock import MagicMock

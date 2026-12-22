@@ -10,7 +10,6 @@ import json
 import logging
 import math
 import os
-import re
 import threading
 import time
 import uuid
@@ -98,14 +97,17 @@ UTTERANCE_TOPICS = frozenset({"ovos.utterance.handle", "recognizer_loop:utteranc
 #: logging setup — do not "fix" this one back to match.
 _log = logging.getLogger(__name__)
 
-# A ``session_namespace`` token as :attr:`HiveMindClientConnection.session_namespace`
-# mints one: ``sha256(...)[:16]`` normally, or the bare ``uuid4().hex`` fallback
-# when no durable client_id resolves. Both are lowercase hex of a fixed width, so
-# an outbound Layer-1 session id of this node's own making is recognisable by
-# shape alone. Used to tell "another live connection's namespace" (drop, see
-# :meth:`_unnat_outbound_session`) apart from "a session id this node never
-# namespaced" (pass through untouched).
-_NAMESPACE_PREFIX_RE = re.compile(r"^(?:[0-9a-f]{16}|[0-9a-f]{32}):")
+
+def _namespace_tag(node_key: str, token: str) -> str:
+    """The half of a ``session_namespace`` that marks it as minted by the node
+    whose public key is ``node_key``.
+
+    A node recognises its own namespaces by recomputing this tag, so it keeps
+    no record of the ones it issued. The tag is not a secret and grants
+    nothing: a client that forges one loses only its own replies.
+    """
+    return hashlib.sha256(f"{node_key}:{token}".encode()).hexdigest()[:16]
+
 
 #: HIVEMIND-MSG-1 §4: the payload of these message types IS a nested
 #: ``HiveMessage``. Every other type carries a bus ``Message``, binary data or
@@ -410,9 +412,9 @@ class HiveMindClientConnection:
     # is visible again instead of staying silent forever.
     _flood_ceiling_warned: bool = field(default=False, init=False, repr=False)
 
-    # Per-connection nonce, minted lazily once and stable for the
-    # connection's life. Namespaces the client-declared session_id — see
-    # ``layer1_session_id`` below (HIVEMIND-BRIDGE-1 §4).
+    # Per-connection nonce, stable for the connection's life. Namespaces the
+    # client-declared session_id — see ``layer1_session_id`` below
+    # (HIVEMIND-BRIDGE-1 §4).
     _conn_nonce: str = field(
         default_factory=lambda: uuid.uuid4().hex, init=False, repr=False)
 
@@ -444,66 +446,24 @@ class HiveMindClientConnection:
 
     @property
     def session_namespace(self) -> str:
-        """A PER-CONNECTION, identity-scoped namespace token for this
-        connection's Layer-1 sessions (HIVEMIND-BRIDGE-1 §4).
+        """The namespace of this connection's Layer-1 sessions, unique to the
+        connection (HIVEMIND-BRIDGE-1 §4).
 
-        §4 states what this token has to be derived from: "the connection's
-        own identity (§3), which the server already guarantees distinct, and
-        the ``session_id`` the client declared. Namespacing the client's name
-        by the connection makes the result unique across all live connections
-        — two connections that chose the same name still get different Layer-1
-        sessions". The inbound MUST is the consequence: "Two connections that
-        named the same session thus never resolve to the same Layer-1 identity
-        — isolation holds by construction, not by hoping peers pick distinct
-        names".
+        §4 derives the Layer-1 session id from "the connection's own identity
+        (§3), which the server already guarantees distinct, and the
+        ``session_id`` the client declared". Two live connections on one access
+        key therefore get two namespaces, and a reconnect gets another one.
 
-        THIS TOKEN WAS DURABLE ACROSS RECONNECT AND THAT WAS THE DEFECT
-        (#299, corrected under T-6696). Keyed on the durable DB row alone, two
-        LIVE connections sharing one access key — the ordinary household
-        deployment — resolved the same declared session name to the same
-        Layer-1 id, so the orchestrator merged two devices into one
-        conversation: the second peer reading and writing the first's state,
-        which is the consequence §4 names. The peer ids stayed distinct
-        because ``handle_hello_message`` appends a collision suffix, so
-        replies routed to the right socket and the logs looked right while the
-        sessions were shared. That is why it was not noticed.
+        The value is 32 hex characters. The first 16 hash the node key, the DB
+        row id and :attr:`conn_nonce`; the last 16 are :func:`_namespace_tag`
+        over them, by which the node recognises a namespace of its own making.
 
-        THE DURABILITY GOAL IS NOT MERELY OUTWEIGHED, IT IS FORBIDDEN. #299
-        wanted a namespace that survives a reconnect so a replayed message
-        stays deliverable. HIVEMIND-AGENT-1 §3.3 rules that out directly: a
-        server "MUST NOT select a different peer to receive the response by
-        any identity other than the ``destination`` — in particular not by a
-        shared session namespace, a shared credential, or a shared site". A
-        namespace shared across connections is exactly the identity that
-        clause refuses. So there is no trade to make here: the post-reconnect
-        response is to be logged and dropped under §3.3, not delivered through
-        a shared namespace.
-
-        The connection nonce supplies the per-connection part
-        (:attr:`conn_nonce`, minted once and stable for this connection's
-        life), and the durable client row is kept in the hash so the token
-        stays identity-scoped and node-salted.
-
-        The token is ``sha256(f"{node_salt}:{client_id}:{conn_nonce}")[:16]``
-        where
-        ``client_id`` is the durable DB row id (via :meth:`resolve_user`,
-        which already caches with a TTL) and ``node_salt`` is the node's
-        persistent public key (:attr:`NodeIdentity.public_key`, the
-        same identity the node persists on disk), so the namespace also
-        survives a node restart. The token IDENTIFIES, it does not
-        AUTHENTICATE: possession grants nothing and admission still runs
-        the ACL. It is derived from the durable client identity, NOT the
-        secret access key (session_ids are visible to every bus observer),
-        and node-salted so the same client is not linkable across nodes. The
-        salt also hides the small integer client_id, so the token is not
-        enumerable.
-
-        Falls back to :attr:`conn_nonce` alone when no DB is reachable or the
-        client_id cannot be resolved (unauthenticated/edge), so nothing
-        crashes. That fallback is still per-connection, so isolation holds
-        there too; only the identity scoping is lost.
+        The secret access key is never an input, because every bus observer
+        reads session ids. The node key keeps a client unlinkable across nodes.
+        The namespace identifies and does not authenticate. When no DB row
+        resolves, the nonce alone keeps it unique.
         """
-        db = getattr(getattr(self, "hm_protocol", None), "db", None)
+        db = getattr(self.hm_protocol, "db", None)
         client_id = None
         if db is not None:
             try:
@@ -515,15 +475,28 @@ class HiveMindClientConnection:
         if client_id is None:
             LOG.debug("session_namespace: no durable client_id; "
                       "falling back to per-connection nonce")
-            return self.conn_nonce
-        identity = getattr(getattr(self, "hm_protocol", None), "identity", None)
-        node_salt = getattr(identity, "public_key", None) or ""
-        # ``conn_nonce`` is what makes this unique per LIVE connection, which
-        # BRIDGE-1 §4 requires. Without it two connections on one access key
-        # collapse onto one Layer-1 session (T-6696).
-        return hashlib.sha256(
-            f"{node_salt}:{client_id}:{self.conn_nonce}".encode()
+        node_key = self._node_key
+        token = hashlib.sha256(
+            f"{node_key}:{client_id}:{self.conn_nonce}".encode()
         ).hexdigest()[:16]
+        return token + _namespace_tag(node_key, token)
+
+    @property
+    def _node_key(self) -> str:
+        """The public key of this node, or "" when it has none."""
+        identity = getattr(self.hm_protocol, "identity", None)
+        return getattr(identity, "public_key", None) or ""
+
+    def _is_node_namespace(self, prefix: str) -> bool:
+        """Whether this node minted ``prefix`` as a ``session_namespace``, for
+        any connection, live or gone.
+
+        A relay's ids carry the relay's own namespaces, which fail this test
+        because HIVEMIND-CRYPTO-1 §2 gives every node its own key pair.
+        """
+        node_key = self._node_key
+        return (bool(node_key) and len(prefix) == 32
+                and prefix[16:] == _namespace_tag(node_key, prefix[:16]))
 
     @property
     def layer1_session_id(self) -> str:
@@ -536,18 +509,12 @@ class HiveMindClientConnection:
         connection) stay distinct too — session travels per message, the
         client declares it.
 
-        The namespace is per-connection and identity-scoped (see
-        ``session_namespace``), so this id matches the one
-        ``_install_client_session`` stamped on THIS connection's inbound bus
-        messages, including the disconnect notification that carries it.
-
-        It is deliberately NOT stable across a reconnect. It was, and that was
-        the T-6696 defect: a namespace shared between live connections merged
-        two devices into one Layer-1 session. A response that arrives for a
-        session whose connection is gone is logged and dropped under
-        HIVEMIND-AGENT-1 §3.3, which forbids selecting a receiver by a shared
-        session namespace; it is not delivered to whatever connection now
-        holds that name."""
+        The namespace is per-connection (see ``session_namespace``), so this id
+        matches the one ``_install_client_session`` stamped on THIS
+        connection's inbound bus messages, including the disconnect
+        notification that carries it. It is not stable across a reconnect: a
+        response for a session whose connection is gone is dropped and logged
+        (see :meth:`_unnat_outbound_session`)."""
         return f"{self.session_namespace}:{self.sess.session_id}"
 
     def resolve_user(self, db, ttl: float = 5.0,
@@ -629,13 +596,7 @@ class HiveMindClientConnection:
                 # instead of each having to reimplement the un-NAT.
                 unnatted = self._unnat_outbound_session(message)
                 if unnatted is None:
-                    # A response carrying ANOTHER live connection's Layer-1
-                    # namespace. AGENT-1 §3.3 forbids picking the receiver "by
-                    # any identity other than the ``destination`` — in
-                    # particular not by a shared session namespace", and the
-                    # reconnected peer takes back the same ``peer`` key, so
-                    # delivering here would do exactly that. Already logged at
-                    # WARNING by the un-NAT; drop it for this peer.
+                    # Another connection's session: already logged, not sent.
                     return
                 if unnatted is not message:
                     # A per-peer deepcopy was made because the prefix matched;
@@ -694,42 +655,31 @@ class HiveMindClientConnection:
           ``declared`` restored. BRIDGE-1 §4's outbound MUST: "the server MUST
           translate the Layer-1 session id back to the name the client used
           before returning the message".
-        * **Another live connection's prefix** — returns ``None``, meaning
-          deliver to nobody, after logging at WARNING. See below.
-        * **No namespace prefix at all** — returns the input ``message``
-          unchanged: an admin bare id (translation-exempt, §4.1) or a session
-          this node never namespaced.
+        * **A namespace this node minted for another connection** — returns
+          ``None``, meaning deliver to nobody, after logging at WARNING.
+        * **Anything else** — returns the input ``message`` unchanged: an admin
+          bare id (translation-exempt, §4.1), or a name the client declared and
+          the agent plugin already restored. A relay declares names that are
+          themselves ``<namespace>:<name>``, minted by the relay's own node.
 
         The input is shared across a fan-out to multiple peers and is never
         mutated.
 
-        WHY A FOREIGN PREFIX IS DROPPED AND NOT PASSED THROUGH. A delayed bus
-        reply can outlive the connection it was generated for. ``self.clients``
-        is keyed on :attr:`peer`, the collision suffix is minted only while a
-        LIVE other connection holds that key, and a clean disconnect pops the
-        old connection first — so a reconnecting peer takes back the SAME peer
-        key and the stale reply is addressed to a live socket. Passing it
-        through here sent the peer the raw internal token
-        (``<namespace>:<name>``), which breaks the §4 outbound MUST twice over:
-        it is not the name the client used, and it is not stable across turns.
+        WHY ANOTHER CONNECTION'S SESSION IS DROPPED. A bus reply can outlive
+        the connection it was generated for, and a client that reconnects takes
+        back the same :attr:`peer` string, so the late reply resolves to the new
+        socket. HIVEMIND-AGENT-1 §3.2: "a peer that reconnects is a new peer,
+        and a delayed Layer-1 event addressed to its former identity is
+        undeliverable", and the server "**SHOULD** log the undelivered response
+        at **WARNING**, naming the ``destination`` it could not resolve and the
+        session when the response carries one". Sending it with its id would
+        leak "one connection's Layer-1 id to another", against BRIDGE-1 §4.
 
-        HIVEMIND-AGENT-1 §3.3 ("A response whose peer is gone") settles what is
-        owed instead. The server "**MUST NOT** select a different peer to
-        receive the response by any identity other than the ``destination`` — in
-        particular not by a shared session namespace, a shared credential, or a
-        shared site", and "**MUST** log the undelivered response at
-        **WARNING**, naming the ``destination`` it could not resolve, and the
-        session when the response carries one". A reconnected peer reached
-        through the recycled peer key is precisely selection by a shared
-        identity other than the destination, so the response is dropped and
-        logged. §3.3 also records why nothing better is available: "A deployment
-        that needs a delayed event to reach the device that asked for it across
-        a reconnect needs a durable identity for the device. This version
-        defines no such identity".
-
-        The log is a diagnostic obligation, not a wire conformance point (§3.3
-        says so: "no peer can observe it"), so it is the only trace the loss
-        leaves.
+        The test needs no record, so it holds however late the reply is and
+        across a restart. A namespace minted under a different node key, or in
+        another format, is not recognised, and its message is delivered with
+        the id unchanged. A client that declares a namespace this node minted
+        for another connection gets no reply on that session.
         """
         payload = message.payload
         if isinstance(payload, dict):
@@ -742,18 +692,17 @@ class HiveMindClientConnection:
             return message
         prefix = f"{self.session_namespace}:"
         if not sid.startswith(prefix):
-            # An admin is translation-exempt (§4.1), so its ids were never
-            # namespaced and a hex-shaped declared id of its own choosing must
-            # not be mistaken for one of ours.
-            if not self.is_admin and _NAMESPACE_PREFIX_RE.match(sid):
+            # An admin is translation-exempt (§4.1) and may address any
+            # Layer-1 session by its exact id.
+            if not self.is_admin and self._is_node_namespace(sid.partition(":")[0]):
                 _log.warning(
-                    "dropping an undelivered bus response: session %r carries "
-                    "another connection's Layer-1 namespace, destination %r "
-                    "resolves to this connection (%s) only because the peer key "
-                    "was recycled across a reconnect; delivering it would select "
-                    "the receiver by a shared session namespace "
-                    "(HIVEMIND-AGENT-1 3.3)",
-                    sid, context.get("destination"), self.peer)
+                    "bus message %s not delivered to %s: its session %r carries "
+                    "a namespace that this node minted, and it is not the "
+                    "namespace of this connection (destination %r, "
+                    "HIVEMIND-AGENT-1 §3.2)",
+                    payload.get("type") if isinstance(payload, dict)
+                    else payload.msg_type,
+                    self.peer, sid, context.get("destination"))
                 return None
             return message
         declared = sid[len(prefix):]
@@ -4190,20 +4139,12 @@ class HiveMindListenerProtocol:
         BRIDGE-1 §4: the namespace token IDENTIFIES, it does not
         AUTHENTICATE — possession grants nothing; admission still runs the
         ACL. It is derived (via ``client.session_namespace``) from the
-        durable client identity AND the per-connection ``conn_nonce``, and
-        never from the secret access key. The ``conn_nonce`` term is what
-        §4 requires: "The server MUST guarantee that no two live connections
-        resolve to the same Layer-1 identity, whatever ids their peers
-        chose." Two satellites on one access key declaring one session name
-        therefore get two Layer-1 sessions.
-
-        A namespace is deliberately NOT stable across a reconnect, because
-        the ``conn_nonce`` is new on the new connection. A message replayed
-        after a reconnect does not resolve to the old session. That is the
-        recorded trade: panel decision ``t6696-namespace-per-connection``
-        chose isolation over the post-reconnect durability of #299, and
-        AGENT-1 §3.3 forbids the peer substitution that durability relied
-        on. The node salt still keeps the token unlinkable across nodes.
+        client's DB row AND the per-connection ``conn_nonce``, and never from
+        the secret access key. The ``conn_nonce`` term is what §4 requires:
+        "The server MUST guarantee that no two live connections resolve to the
+        same Layer-1 session identity, whatever ids their peers chose." The
+        namespace is therefore not stable across a reconnect. The node key
+        keeps it unlinkable across nodes.
         """
         return declared_id if is_admin else f"{client.session_namespace}:{declared_id}"
 

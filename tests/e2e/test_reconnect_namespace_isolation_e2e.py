@@ -8,34 +8,31 @@ connections wired by hivescope, so the reverse-routing path in
 ``TestAgentProtocol.handle_internal_mycroft`` is exercised too, not just
 ``HiveMindClientConnection.send()`` in isolation.
 
-HIVEMIND-AGENT-1 §3.3 ("A response whose peer is gone"):
+HIVEMIND-AGENT-1 §3.2:
 
-    The server MUST NOT select a different peer to receive the response by
-    any identity other than the ``destination`` -- in particular not by a
-    shared session namespace, a shared credential, or a shared site. [...]
-    The server MUST log the undelivered response at WARNING, naming the
-    ``destination`` it could not resolve, and the session when the response
-    carries one. This is a diagnostic obligation on the server and not a
-    wire conformance point, because no peer can observe it.
+    A peer identity is per connection by design (HIVEMIND-BRIDGE-1 §3.1),
+    so a peer that reconnects is a new peer, and a delayed Layer-1 event
+    addressed to its former identity is undeliverable. [...] When the server
+    determines that a response is addressed to a peer and the `destination`
+    resolves to no connected peer, it SHOULD log the undelivered response at
+    WARNING, naming the `destination` it could not resolve and the session
+    when the response carries one. No peer can observe this, so it is a duty
+    to the operator and not a wire conformance point.
 
-So the only observable the drop leaves is the server's own log record. A
-cell that asserted on a wire field would be asserting on something this
-clause says does not exist.
+The only observable the drop leaves is therefore the server's own log record.
 
 What makes the peer key recycle, and what does not
 ---------------------------------------------------
 ``HiveMindClientConnection.peer`` is ``f"{name}::{session_id}{suffix}"``
 (HiveMind-core's ``protocol.py``) -- it carries the connection's declared
 NAME and declared SESSION_ID, never its access key. The unit-level cells
-this file mirrors construct their connections the same way: two bare
-``HiveMindClientConnection`` objects given the same namespace, no DB row or
-credential in sight. So the two live connections below are built as two
+this file mirrors use two bare ``HiveMindClientConnection`` objects of one
+node. So the two live connections below are built as two
 independent devices (independent identity, independent access key --
 avoiding the server's TOFU Noise-key pin and PSK cache, which are keyed to
 the DB row and are a different, unrelated conformance surface) that happen
 to declare the same name and the same session_id. That is sufficient to
-recycle the peer key, which is the only thing ``_unnat_outbound_session``
-reads to decide whether a connection it is dropping for is a stranger.
+recycle the peer key, so a late reply resolves to the second connection.
 
 A single ``SatelliteNode`` cannot be reconnected to model this: its
 ``HiveMindSlaveProtocol`` latches ``_noise_established`` and
@@ -45,13 +42,23 @@ re-sends its own HELLO -- the master-side connection would be stuck on the
 placeholder session ``connect_satellite`` assigns it, not the declared
 session_id a real second connection presents. A second, independently
 created ``SatelliteNode`` runs its own handshake and HELLO for real.
+
+The default agent plugin
+------------------------
+``OVOSAgentProtocol`` removes the namespace of the receiving connection before
+it calls ``client.send()``, so core sees the name the client declared.
+``TestAgentProtocol`` does not. The tests at the end of the file therefore run
+on the real plugin.
 """
 import logging
 
+import pytest
 from ovos_bus_client.message import Message
 from hivemind_bus_client.message import HiveMessageType
 
+from hivemind_ovos_agent_plugin import OVOSAgentProtocol
 from hivescope.node import MasterNode, SatelliteNode
+from ovos_utils.fakebus import FakeBus
 
 
 def _reconnect_same_peer(master: MasterNode, old: SatelliteNode) -> SatelliteNode:
@@ -179,3 +186,132 @@ def test_reply_carrying_new_namespace_still_arrives_after_reconnect():
             s_new.disconnect()
             s_new.cleanup()
         m.cleanup()
+
+
+class _InProcessBus:
+    """A ``FakeBus`` that ``OVOSAgentProtocol`` keeps: it replaces an instance
+    of ``FakeBus`` with a websocket client."""
+
+    def __init__(self):
+        self._bus = FakeBus()
+        self.on = self._bus.on
+        self.remove = self._bus.remove
+        self.emit = self._bus.emit
+
+
+@pytest.fixture
+def ovos_master():
+    """A master on the real OVOS agent plugin, with a skill that answers."""
+    bus = _InProcessBus()
+    master = MasterNode.create("M0", agent_protocol=OVOSAgentProtocol(bus=bus))
+    master.requests = []
+
+    def answer(message):
+        master.requests.append(message)
+        bus.emit(message.reply("speak", {"utterance": "done"}))
+
+    bus.on("recognizer_loop:utterance", answer)
+    yield master
+    master.cleanup()
+
+
+def _utterance(session_id):
+    return Message("recognizer_loop:utterance", {"utterances": ["hi"]},
+                   {"session": {"session_id": session_id}})
+
+
+def _speak_session_ids(satellite):
+    return [r.payload["context"]["session"]["session_id"]
+            for r in satellite.recorder.snapshot()
+            if r.direction == "in" and r.msg_type == HiveMessageType.BUS.value
+            and r.payload["type"] == "speak"]
+
+
+def _warnings_naming(caplog, session_id):
+    return [r.getMessage() for r in caplog.records
+            if r.name == "hivemind_core.protocol"
+            and r.levelno == logging.WARNING
+            and session_id in r.getMessage()]
+
+
+@pytest.mark.parametrize("declared", [
+    "0123456789abcdef:call42",
+    "0123456789abcdef0123456789abcdef:call42",
+    "kitchen",
+])
+def test_ovos_agent_answers_the_name_the_client_declared(ovos_master, declared):
+    satellite = SatelliteNode.create("S0")
+    try:
+        satellite.connect(ovos_master, allowed_types=["recognizer_loop:utterance"])
+        satellite.send(_utterance(declared))
+        assert _speak_session_ids(satellite) == [declared]
+    finally:
+        satellite.disconnect()
+        satellite.cleanup()
+
+
+def test_ovos_agent_answers_a_relay(ovos_master):
+    """The relay declares the Layer-1 id its own node gave to a satellite."""
+    relay = MasterNode.create("R0")
+    leaf = SatelliteNode.create("S0")
+    relay_client = SatelliteNode.create("R0-client")
+    try:
+        leaf.connect(relay)
+        relay_client.connect(ovos_master,
+                             allowed_types=["recognizer_loop:utterance"])
+        leaf_id = relay.hm_protocol.clients[leaf.peer].layer1_session_id
+        relay_client.send(_utterance(leaf_id))
+        assert _speak_session_ids(relay_client) == [leaf_id]
+    finally:
+        for node in (leaf, relay_client):
+            node.disconnect()
+            node.cleanup()
+        relay.cleanup()
+
+
+def test_ovos_agent_late_reply_is_dropped_after_a_reconnect(ovos_master, caplog):
+    old = SatelliteNode.create("S0")
+    new = None
+    try:
+        old.connect(ovos_master, allowed_types=["recognizer_loop:utterance"])
+        old.send(_utterance(old.shim.session_id))
+        request, = ovos_master.requests
+        new = _reconnect_same_peer(ovos_master, old)
+
+        caplog.set_level(logging.WARNING, logger="hivemind_core.protocol")
+        ovos_master.emit_on_bus(request.reply("speak", {"utterance": "late"}))
+
+        assert _speak_session_ids(new) == []
+        warning, = _warnings_naming(
+            caplog, request.context["session"]["session_id"])
+        assert new.peer in warning
+    finally:
+        for node in filter(None, (old, new)):
+            node.disconnect()
+            node.cleanup()
+
+
+def test_downstream_send_with_the_session_of_another_live_peer_is_dropped(
+        ovos_master, caplog):
+    """No reconnect: ``hive.send.downstream`` names B and carries A's session."""
+    a, b = SatelliteNode.create("A"), SatelliteNode.create("B")
+    try:
+        a.connect(ovos_master)
+        b.connect(ovos_master)
+        a_id = ovos_master.hm_protocol.clients[a.peer].layer1_session_id
+        payload = Message("speak", {"utterance": "hi"},
+                          {"session": {"session_id": a_id}})
+
+        caplog.set_level(logging.WARNING, logger="hivemind_core.protocol")
+        ovos_master.emit_on_bus(Message("hive.send.downstream", {
+            "msg_type": HiveMessageType.BUS.value, "peer": b.peer,
+            "payload": payload.as_dict}))
+
+        assert _speak_session_ids(b) == []
+        warning, = _warnings_naming(caplog, a_id)
+        assert b.peer in warning
+        assert "reconnect" not in warning
+    finally:
+        for node in (a, b):
+            node.disconnect()
+            node.cleanup()

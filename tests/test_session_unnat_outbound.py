@@ -15,6 +15,7 @@ import json
 import logging
 from unittest.mock import MagicMock
 
+import pytest
 from ovos_bus_client.message import Message
 from ovos_bus_client.session import Session
 
@@ -24,12 +25,13 @@ from hivemind_core.protocol import (HiveMindClientConnection,
                                     HiveMindListenerProtocol)
 
 
-def _make_protocol():
+def _make_protocol(node_key="node-A"):
     agent = MagicMock()
     agent.bus = MagicMock()
     agent.get_bus.return_value = agent.bus
-    db = MagicMock()
-    return HiveMindListenerProtocol(agent_protocol=agent, db=db)
+    protocol = HiveMindListenerProtocol(agent_protocol=agent, db=MagicMock())
+    protocol.identity.public_key = node_key
+    return protocol
 
 
 def _make_client(namespace, key="k", name="sat"):
@@ -46,6 +48,20 @@ def _make_client(namespace, key="k", name="sat"):
     client.__class__ = type(
         "PinnedNamespaceConnection", (HiveMindClientConnection,),
         {"session_namespace": property(lambda self, _ns=namespace: _ns)})
+    return client
+
+
+def _make_node_client(node_key="node-A", db=True):
+    """A connection of the node ``node_key`` with its real namespace."""
+    protocol = _make_protocol(node_key)
+    if db:
+        protocol.db.get_client_by_api_key.return_value.client_id = 7
+    else:
+        protocol.db = None
+    client = HiveMindClientConnection(
+        key="k", send_msg=MagicMock(), disconnect=MagicMock(),
+        hm_protocol=protocol, sess=Session(session_id="chat"))
+    client.name = "sat"
     return client
 
 
@@ -92,12 +108,7 @@ def test_two_namespaces_no_cross_contamination():
 
 
 def test_unnamespaced_prefix_sent_unchanged():
-    # A colon-bearing session id that this node never namespaced. "other" is
-    # not the shape a ``session_namespace`` token takes, so it is none of this
-    # node's business and travels untouched. This is the pass-through case; the
-    # drop case is a HEX-shaped foreign prefix, tested below — the two are
-    # deliberately kept apart, because a test that spells a foreign namespace
-    # "other" cannot see the defect at all.
+    # A colon-bearing session id that this node never namespaced.
     client = _make_client("ns1")
     client.send(_bus_msg("other:default"))
     assert _sent_session_id(client) == "other:default"
@@ -136,106 +147,82 @@ def test_hello_message_unchanged():
     assert client.send_msg.called
 
 
-# --- AGENT-1 §3.3: a response whose peer is gone ---------------------------
+# --- a session of another connection ---------------------------------------
 #
-# A delayed bus reply can outlive the connection it was generated for. The
-# ``peer`` key is recycled on reconnect (the collision suffix is minted only
-# against a LIVE connection, and a clean disconnect pops the old one first), so
-# the stale reply is addressed to a live socket carrying ANOTHER connection's
-# Layer-1 namespace. §3.3 forbids selecting the receiver "by any identity other
-# than the ``destination`` — in particular not by a shared session namespace",
-# and requires the undelivered response to be logged at WARNING.
-#
-# Before this guard the raw internal token went out on the wire, which also
-# breaks the BRIDGE-1 §4 outbound MUST: the peer saw neither the name it used
-# nor a stable id across turns.
-
-_NS_A = "8a783b509a6d721a"   # 16 hex, the sha256(...)[:16] shape
-_NS_B = "479902549eebbcfe"
-_NS_FALLBACK = "0123456789abcdef0123456789abcdef"  # 32 hex, uuid4().hex shape
+# A bus reply can outlive its connection, and a client that reconnects takes
+# back the same ``peer`` string, so the reply resolves to the new socket.
+# AGENT-1 §3.2 calls it "undeliverable" and says the server SHOULD log it at
+# WARNING. The node recognises its own namespaces by their tag, never by shape.
+# ``tests/e2e/test_reconnect_namespace_isolation_e2e.py`` runs the same cases
+# through the default agent plugin.
 
 
-def test_reconnected_peer_does_not_receive_the_old_token():
-    # THE CELL THE FINDING ASKS FOR. The reconnected connection holds namespace
-    # _NS_B; a reply still carrying _NS_A arrives for it. It must receive
-    # NOTHING — not the old token, and not a rewritten id either.
-    client = _make_client(_NS_B)
-
-    client.send(_bus_msg(f"{_NS_A}:chat"))
-
-    assert not client.send_msg.called, (
-        "a reply carrying another connection's Layer-1 namespace reached the "
-        "peer; it must be dropped under HIVEMIND-AGENT-1 3.3")
+def test_session_of_another_connection_is_not_delivered():
+    # Not with the old id, and not rewritten to the name of this peer either.
+    old, new = _make_node_client(), _make_node_client()
+    new.send(_bus_msg(old.layer1_session_id))
+    assert new.send_msg.call_args_list == []
 
 
-def test_the_old_token_is_not_merely_rewritten():
-    # Guards the weaker fix: stripping or replacing the foreign prefix would
-    # hand the peer somebody else's conversation under its own name, which is
-    # the §3.2 isolation break §3.3 exists to forbid. Nothing is sent at all.
-    client = _make_client(_NS_B)
-    client.send(_bus_msg(f"{_NS_A}:chat"))
-    assert client.send_msg.call_args_list == []
+def test_session_of_another_connection_without_db_row_is_not_delivered():
+    old, new = _make_node_client(db=False), _make_node_client()
+    new.send(_bus_msg(old.layer1_session_id))
+    assert new.send_msg.call_args_list == []
 
 
-def test_foreign_namespace_drop_is_logged_at_warning(caplog):
-    # §3.3 makes the log the ONLY place the loss can appear ("no peer can
-    # observe it"), so a silent drop is non-conformant. The record must name
-    # the session and the destination it could not resolve.
-    client = _make_client(_NS_B)
+def test_drop_is_logged_at_warning(caplog):
+    old, new = _make_node_client(), _make_node_client()
     msg = HiveMessage(
         HiveMessageType.BUS,
         payload=Message("speak", {"utterance": "hi"},
-                        {"session": {"session_id": f"{_NS_A}:chat"},
+                        {"session": {"session_id": old.layer1_session_id},
                          "destination": "sat::chat"}),
     )
 
     with caplog.at_level(logging.WARNING, logger="hivemind_core.protocol"):
-        client.send(msg)
+        new.send(msg)
 
-    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
-    assert warnings, "the undelivered response was dropped without a WARNING"
-    text = warnings[0].getMessage()
-    assert f"{_NS_A}:chat" in text, text      # the session it carried
-    assert "sat::chat" in text, text          # the destination it names
-
-
-def test_fallback_shaped_namespace_is_also_dropped():
-    # ``session_namespace`` falls back to the bare uuid4().hex when no durable
-    # client_id resolves (unauthenticated/edge). That token is 32 hex, not 16,
-    # and a guard that only knows the 16-hex shape leaks on exactly the
-    # connections that have no identity to scope them.
-    client = _make_client(_NS_B)
-    client.send(_bus_msg(f"{_NS_FALLBACK}:chat"))
-    assert not client.send_msg.called
+    text, = [r.getMessage() for r in caplog.records
+             if r.levelno == logging.WARNING]
+    assert old.layer1_session_id in text
+    assert "sat::chat" in text
 
 
-def test_own_namespace_still_delivered_after_the_guard():
-    # The CONTROL for every drop above: the same code path, same shapes, this
-    # connection's OWN prefix. If this reds, the guard has stopped the §4
-    # outbound translation instead of narrowing it.
-    client = _make_client(_NS_B)
-    client.send(_bus_msg(f"{_NS_B}:chat"))
+def test_own_namespace_is_delivered():
+    client = _make_node_client()
+    client.send(_bus_msg(client.layer1_session_id))
     assert _sent_session_id(client) == "chat"
 
 
-def test_admin_hex_shaped_declared_id_is_not_dropped():
-    # §4.1 exempts an admin from translation, so its declared id reaches the
-    # bus unchanged and comes back unchanged. An admin that happens to name its
-    # session with a hex-shaped prefix must not be mistaken for a foreign
-    # namespace and silenced.
-    client = _make_client(_NS_B)
-    client.is_admin = True
-    client.send(_bus_msg(f"{_NS_A}:chat"))
-    assert _sent_session_id(client) == f"{_NS_A}:chat"
+def test_namespace_of_another_node_is_delivered():
+    # A relay declares the session ids of its own node, and the agent plugin
+    # has already removed the prefix of this connection.
+    relay_id = _make_node_client(node_key="node-B").layer1_session_id
+    client = _make_node_client()
+    client.send(_bus_msg(relay_id))
+    assert _sent_session_id(client) == relay_id
 
 
-def test_client_declared_hex_shaped_name_round_trips():
-    # The narrowest hole the shape test could open. A bridge may declare a
-    # session name that itself looks like a namespace token ("0123...:call42").
-    # Inbound it is NATted to "<ours>:0123...:call42", so outbound OUR prefix
-    # matches FIRST and the client gets its own name back. The drop branch is
-    # only reached when our prefix does not match at all, so a legitimate
-    # hex-shaped declared name is never silenced.
-    client = _make_client(_NS_B)
-    client.send(_bus_msg(f"{_NS_B}:{_NS_A}:call42"))
-    assert _sent_session_id(client) == f"{_NS_A}:call42"
+@pytest.mark.parametrize("name", [
+    "0123456789abcdef:call42",
+    "0123456789abcdef0123456789abcdef:call42",
+])
+def test_hex_shaped_declared_name_is_delivered(name):
+    client = _make_node_client()
+    client.send(_bus_msg(name))
+    assert _sent_session_id(client) == name
+
+
+def test_node_without_a_public_key_drops_nothing():
+    # Every node without a key would compute the same tag.
+    relay_id = _make_node_client(node_key=None).layer1_session_id
+    client = _make_node_client(node_key=None)
+    client.send(_bus_msg(relay_id))
+    assert _sent_session_id(client) == relay_id
+
+
+def test_admin_receives_any_session_id_unchanged():
+    other, admin = _make_node_client(), _make_node_client()
+    admin.is_admin = True
+    admin.send(_bus_msg(other.layer1_session_id))
+    assert _sent_session_id(admin) == other.layer1_session_id
