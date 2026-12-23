@@ -132,6 +132,7 @@ class TestIntercomSignatureVerification(unittest.TestCase):
         self.proto.identity.private_key = _write_key(self, self.server_priv)
         self.proto.identity.public_key = self.server_pub
         self.client = _make_client(self.proto)
+        self.client.noise_transport = MagicMock()  # the handshake is complete
 
     def _intercom(self, sign_key):
         inner = HiveMessage(HiveMessageType.SHARED_BUS,
@@ -207,6 +208,7 @@ class TestIntercomSignatureVerification(unittest.TestCase):
         restarted.identity = self.proto.identity
         client = _make_client(restarted)
         client.is_admin = True
+        client.noise_transport = MagicMock()
         assert "test-key" not in restarted.trusted_pubkeys
         restarted.handle_hello_message(
             HiveMessage(HiveMessageType.HELLO, payload={"pubkey": self.forger_pub}),

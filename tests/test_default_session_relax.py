@@ -43,6 +43,7 @@ def _make_client(protocol, sess, is_admin=False, key="test-key", name="test-clie
     client.name = name
     client.is_admin = is_admin
     client.allowed_types = ["recognizer_loop:utterance"]
+    client.noise_transport = MagicMock()  # the handshake is complete
     return client
 
 
