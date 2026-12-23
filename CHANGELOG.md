@@ -1,5 +1,19 @@
 # Changelog
 
+## [5.4.12a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.12a1) (2026-12-23)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.11a1...5.4.12a1)
+
+**Closed issues:**
+
+- QUERY answer closes the connection with 1011 when binarize is true [\#463](https://github.com/JarbasHiveMind/HiveMind-core/issues/463)
+- A PROPAGATE with a nested PING or RENDEZVOUS that has a list payload closes the connection with 1011 [\#458](https://github.com/JarbasHiveMind/HiveMind-core/issues/458)
+- migrate-db loses the clients when the target is the JSON backend [\#427](https://github.com/JarbasHiveMind/HiveMind-core/issues/427)
+
+**Merged pull requests:**
+
+- fix: drop a message with a wrong payload, not the connection [\#466](https://github.com/JarbasHiveMind/HiveMind-core/pull/466) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [5.4.11a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.11a1) (2026-12-23)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.10a1...5.4.11a1)
@@ -369,11 +383,6 @@
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.2.2a1...5.2.3a1)
 
-**Merged pull requests:**
-
-- Guarantee each shutdown action independently [\#353](https://github.com/JarbasHiveMind/HiveMind-core/pull/353) ([goldyfruit](https://github.com/goldyfruit))
-- fix: keep the tests out of the developer's own XDG data directory [\#351](https://github.com/JarbasHiveMind/HiveMind-core/pull/351) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
-
 ## [5.2.2a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.2.2a1) (2026-09-14)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.2.1a1...5.2.2a1)
@@ -588,15 +597,15 @@
 
 ## [4.12.4a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.12.4a1) (2026-08-10)
 
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.12.3a1...4.12.4a1)
-
-## [4.12.3a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.12.3a1) (2026-08-10)
-
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.12.2a1...4.12.3a1)
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.12.2a1...4.12.4a1)
 
 ## [4.12.2a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.12.2a1) (2026-08-10)
 
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.12.1a1...4.12.2a1)
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.12.3a1...4.12.2a1)
+
+## [4.12.3a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.12.3a1) (2026-08-10)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.12.1a1...4.12.3a1)
 
 ## [4.12.1a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.12.1a1) (2026-08-10)
 
@@ -636,15 +645,15 @@
 
 ## [4.11.1a3](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.11.1a3) (2026-08-03)
 
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.11.1a2...4.11.1a3)
-
-## [4.11.1a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.11.1a2) (2026-08-03)
-
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.11.1a1...4.11.1a2)
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.11.1a1...4.11.1a3)
 
 ## [4.11.1a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.11.1a1) (2026-08-03)
 
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.11.0a1...4.11.1a1)
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.11.1a2...4.11.1a1)
+
+## [4.11.1a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.11.1a2) (2026-08-03)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.11.0a1...4.11.1a2)
 
 ## [4.11.0a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.11.0a1) (2026-08-03)
 
