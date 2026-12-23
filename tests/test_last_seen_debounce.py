@@ -42,6 +42,8 @@ def _protocol(db):
 def _client(peer="peer", key="access-key"):
     return SimpleNamespace(
         disconnect=MagicMock(),
+        noise_transport=MagicMock(),  # the handshake is complete
+        admitted=True,
         key=key,
         peer=peer,
         # one lookup for each forced read, as a connection that knows its row
@@ -49,7 +51,6 @@ def _client(peer="peer", key="access-key"):
             db.get_client_by_api_key(key) if force else None),
         is_admin=False,
         noise_handshake=None,
-        noise_transport=None,
         layer1_session_id="nonce:a-session",
         sess=SimpleNamespace(session_id="a-session",
                              serialize=MagicMock(return_value={})),

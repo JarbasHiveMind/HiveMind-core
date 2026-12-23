@@ -32,6 +32,7 @@ def _client(proto, peer):
         key=SHARED_KEY, send_msg=MagicMock(), disconnect=MagicMock(),
         hm_protocol=proto)
     client.name = peer
+    client.admitted = True  # the handshake is complete
     return client
 
 

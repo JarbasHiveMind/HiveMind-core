@@ -33,7 +33,8 @@ def _mock_db(returned_user):
 def _make_client(proto, key):
     return HiveMindClientConnection(
         key=key, send_msg=MagicMock(), disconnect=MagicMock(),
-        handshake=MagicMock(), hm_protocol=proto)
+        handshake=MagicMock(), hm_protocol=proto,
+        noise_transport=MagicMock())
 
 
 def test_missing_key_does_not_crash():

@@ -409,6 +409,9 @@ class HiveMindClientConnection:
     # transport reporting the peer gone) so work parked on it, a PSK
     # derivation in flight, knows not to resume it
     disconnected: bool = field(default=False, init=False, repr=False)
+    # set while the plugins and the agent bus count this connection as a client:
+    # from the end of its handshake until its disconnect is reported
+    admitted: bool = field(default=False, init=False, repr=False)
     # exact payloads of the cleartext HELLO + parameter HANDSHAKE sent to this
     # client, retained for Noise prologue binding (CRYPTO-1 §3.3)
     _hello_payload: Optional[dict] = field(default=None, init=False, repr=False)
@@ -1729,40 +1732,6 @@ class HiveMindListenerProtocol:
             LOG.debug(f"moved new connection off the reserved 'default' "
                       f"session to {client.sess.session_id}")
 
-        try:
-            self.callbacks.on_connect(client)
-        except:
-            LOG.exception("error on connect callback")
-
-        try:  # let the binary protocol know about it
-            self.binary_data_protocol.callbacks.on_connect(client)
-        except:
-            LOG.exception("error on connect binary callback")
-
-        try:  # let the agent protocol know about it
-            self.agent_protocol.callbacks.on_connect(client)
-        except:
-            LOG.exception("error on connect agent callback")
-
-        LOG.debug(f"new client: {client.peer}")
-        # ``key`` names the CLIENT; ``peer`` names this CONNECTION. Two
-        # satellites can hold the same access key, and a consumer keying on
-        # ``key`` alone then cannot tell their connect and disconnect events
-        # apart. Both are carried: ``key`` because it is the documented field
-        # and removing it breaks consumers for no gain, ``peer`` because it is
-        # the identifier that is unique per connection. ``peer`` is already in
-        # the message context, so this adds no attribute a network protocol
-        # plugin's connection object must carry.
-        message = Message(
-            "hive.client.connect",
-            {"key": client.key,
-             "peer": client.peer,
-             "session_id": client.sess.session_id},
-            {"source": client.peer},
-        )
-
-        self._emit_lifecycle(client, message)
-
         # The v3 Noise handshake is the sole key exchange (HIVEMIND-CRYPTO-1
         # §3.4). A connection is v3-capable only when the Noise primitive is
         # available and the client presented a password (its pswd_handshake,
@@ -1860,6 +1829,8 @@ class HiveMindListenerProtocol:
         """Track the time of the last client interaction. A transport calls
         this for a keepalive too, so an idle client that was revoked is
         closed here."""
+        if client.noise_transport is None:
+            return  # an access key alone does not show that the client was here
         update_interval = self.last_seen_update_interval
         mono_now = None
         if update_interval > 0:
@@ -1893,20 +1864,21 @@ class HiveMindListenerProtocol:
             # gone between Noise message 2 and the end of the handshake: a
             # wrong password fails on the initiator, so this is the failure
             self._record_handshake_failure(client)
-        try:
-            self.callbacks.on_disconnect(client)
-        except:
-            LOG.exception("error on disconnect callback")
+        if client.admitted:
+            try:
+                self.callbacks.on_disconnect(client)
+            except:
+                LOG.exception("error on disconnect callback")
 
-        try:  # let the binary protocol know about it
-            self.binary_data_protocol.callbacks.on_disconnect(client)
-        except:
-            LOG.exception("error on disconnect binary callback")
+            try:  # let the binary protocol know about it
+                self.binary_data_protocol.callbacks.on_disconnect(client)
+            except:
+                LOG.exception("error on disconnect binary callback")
 
-        try:  # let the agent protocol know about it
-            self.agent_protocol.callbacks.on_disconnect(client)
-        except:
-            LOG.exception("error on disconnect agent callback")
+            try:  # let the agent protocol know about it
+                self.agent_protocol.callbacks.on_disconnect(client)
+            except:
+                LOG.exception("error on disconnect agent callback")
 
         self.clients.pop(client.peer, None)
         # snapshot: a reconnect on another thread can insert while we iterate
@@ -1940,6 +1912,9 @@ class HiveMindListenerProtocol:
                         if peer == client.peer]:
                 self._outstanding_queries.pop(qid, None)
         client.disconnect()
+        if not client.admitted:
+            return
+        client.admitted = False
         context = {"source": client.peer}
         # The disconnect notification carries the same Layer-1 session the
         # bus saw for this connection: translated for non-admins, raw for
@@ -2745,6 +2720,45 @@ class HiveMindListenerProtocol:
         client.noise_transport = transport
         client.noise_handshake = None
         LOG.info(f"protocol v3 Noise session established with {client.peer}")
+        self._announce_client(client)
+
+    def _announce_client(self, client: HiveMindClientConnection):
+        """Report a client to the plugins and on the agent bus. Its handshake is
+        complete: an access key alone proves nothing."""
+        client.admitted = True
+        try:
+            self.callbacks.on_connect(client)
+        except:
+            LOG.exception("error on connect callback")
+
+        try:  # let the binary protocol know about it
+            self.binary_data_protocol.callbacks.on_connect(client)
+        except:
+            LOG.exception("error on connect binary callback")
+
+        try:  # let the agent protocol know about it
+            self.agent_protocol.callbacks.on_connect(client)
+        except:
+            LOG.exception("error on connect agent callback")
+
+        LOG.debug(f"new client: {client.peer}")
+        # ``key`` names the CLIENT; ``peer`` names this CONNECTION. Two
+        # satellites can hold the same access key, and a consumer keying on
+        # ``key`` alone then cannot tell their connect and disconnect events
+        # apart. Both are carried: ``key`` because it is the documented field
+        # and removing it breaks consumers for no gain, ``peer`` because it is
+        # the identifier that is unique per connection. ``peer`` is already in
+        # the message context, so this adds no attribute a network protocol
+        # plugin's connection object must carry.
+        message = Message(
+            "hive.client.connect",
+            {"key": client.key,
+             "peer": client.peer,
+             "session_id": client.sess.session_id},
+            {"source": client.peer},
+        )
+
+        self._emit_lifecycle(client, message)
 
     def handle_handshake_message(
             self, message: HiveMessage, client: HiveMindClientConnection
