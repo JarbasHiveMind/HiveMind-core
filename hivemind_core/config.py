@@ -182,7 +182,7 @@ def _default_database() -> dict:
 
 
 def _first_run_defaults(defaults: dict) -> dict:
-    """The defaults written to server.json on the first run.
+    """The defaults of a node with no saved transport block.
 
     ``network_protocol`` keeps only the transports that are installed. Its
     sub-keys are the set of enabled transports, and hivemind-core depends only
@@ -202,8 +202,8 @@ def _first_run_defaults(defaults: dict) -> dict:
         return defaults
     skipped = [name for name in defaults["network_protocol"] if name not in enabled]
     if skipped:
-        LOG.info(f"first run: not enabling network transports that are not "
-                 f"installed: {skipped}")
+        LOG.debug(f"not enabling network transports that are not installed: "
+                  f"{skipped}")
     return {**defaults, "network_protocol": enabled}
 
 
@@ -279,28 +279,41 @@ def edit_server_config():
         raise ServerConfigError(f"Could not save {path}: {e}") from e
 
 
+def init_server_config() -> None:
+    """Prepare server.json at server start, the only time defaults are saved.
+
+    A missing file gets the defaults. An existing file is never changed.
+    """
+    db = _read_server_config()
+    if not os.path.isfile(db.path):
+        db.merge(_first_run_defaults(
+            {**_DEFAULT, "database": _default_database()}))
+        db.store()
+        LOG.info(f"first run: wrote {db.path} with the network transports "
+                 f"{list(db['network_protocol'])}")
+    elif "network_protocol" in db and \
+            not isinstance(db["network_protocol"], dict):
+        LOG.warning(
+            f"server.json 'network_protocol' is "
+            f"{type(db['network_protocol']).__name__}, not a block of "
+            f"settings — starting the installed transports. The file is not "
+            f"changed."
+        )
+
+
 def get_server_config() -> JsonStorageXDG:
     """Read ~/.config/hivemind-core/server.json and fill runtime defaults.
 
+    The defaults exist only in the returned object: nothing is written.
     Raises ``ServerConfigError`` when an existing file does not parse,
-    including an empty file, without replacing the operator's settings.
+    including an empty file.
     """
     defaults = {**_DEFAULT, "database": _default_database()}
     db = _read_server_config()
     if not os.path.isfile(db.path):
         db.merge(_first_run_defaults(defaults))
-        db.store()
     elif not isinstance(db.get("network_protocol"), dict):
-        # a server.json without a transport block, or with a value that is not
-        # one, gets the transports a first run would have written
-        if "network_protocol" in db:
-            LOG.warning(
-                f"server.json 'network_protocol' is "
-                f"{type(db['network_protocol']).__name__}, not a block of "
-                f"settings — writing the installed transports in its place."
-            )
         db["network_protocol"] = _first_run_defaults(defaults)["network_protocol"]
-        db.store()
     # ensure all top level keys are present
     for k, v in defaults.items():
         if k not in db:

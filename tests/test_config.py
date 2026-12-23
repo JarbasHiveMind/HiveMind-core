@@ -167,20 +167,21 @@ class TestUnparsedServerJsonIsNeverWritten(unittest.TestCase):
                 self.assertIsInstance(err, ServerConfigError)
                 self.assertEqual(path.read_bytes(), content.encode())
 
-    def test_first_run_creates_the_file(self):
+    def test_reading_a_missing_file_does_not_create_it(self):
         with tempfile.TemporaryDirectory() as tmp:
             path, cfg, err = self._call(tmp, None)
             self.assertIsNone(err)
-            self.assertIn("network_protocol", json.loads(path.read_text()))
+            self.assertIn("network_protocol", cfg)
+            self.assertFalse(path.exists())
 
-    def test_missing_network_protocol_is_repaired(self):
+    def test_missing_network_protocol_is_filled_without_saving(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path, cfg, err = self._call(
-                tmp, json.dumps({"min_password_bits": 77}))
+            content = json.dumps({"min_password_bits": 77})
+            path, cfg, err = self._call(tmp, content)
             self.assertIsNone(err)
-            written = json.loads(path.read_text())
-            self.assertIsInstance(written["network_protocol"], dict)
-            self.assertEqual(written["min_password_bits"], 77)
+            self.assertIsInstance(cfg["network_protocol"], dict)
+            self.assertEqual(cfg["min_password_bits"], 77)
+            self.assertEqual(path.read_text(), content)
 
     def test_torn_storage_load_does_not_overwrite_valid_file(self):
         valid = json.dumps({"network_protocol": {"x": {"port": 1}},

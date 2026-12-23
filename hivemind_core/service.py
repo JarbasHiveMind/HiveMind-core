@@ -20,7 +20,8 @@ from hivemind_bus_client.fakebus import FakeBus
 from hivemind_bus_client.identity import NodeIdentity
 from poorman_handshake.asymmetric.utils import load_RSA_key
 from hivemind_bus_client.protocol import HiveMindSlaveProtocol
-from hivemind_core.config import get_server_config, upstream_config
+from hivemind_core.config import (get_server_config, init_server_config,
+                                  upstream_config)
 from hivemind_core.database import ClientDatabase
 from hivemind_core.protocol import HiveMindListenerProtocol, ClientCallbacks
 from hivemind_plugin_manager import AgentProtocolFactory, NetworkProtocolFactory, BinaryDataHandlerProtocolFactory
@@ -462,6 +463,7 @@ class HiveMindService:
 
     def run(self):
         self._status.set_started()
+        init_server_config()
 
         # start/connect agent protocol that will handle HiveMessage payloads
         agent_class, agent_config = get_agent_protocol()
