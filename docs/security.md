@@ -65,6 +65,10 @@ client Noise static key contradicts the pinned key. If this client was reinstall
 
 Run `reset-noise-pin` only when you know that the client changed. The pin is the check that stops a second device that has the credentials of the client.
 
+When the server cannot read the pin from the database, it refuses the connection with close code 1011 and the reason `client database unavailable`. The client then tries again. The server never reads a database error as "no pin".
+
+The `pubkey` in the HELLO of a client is a second pin, for INTERCOM signatures. The server accepts only the PEM text of an RSA public key there. It ignores any other value, and it treats an empty string as "no key".
+
 ### Handshake rate limit
 
 The rate limit is a defence against password guesses. The hub counts failed handshakes for each access key and for each source IP inside a sliding window. When a count reaches its limit, the hub refuses the next handshake from that key or that IP before it sends Noise message 2. The refusal lasts until the oldest failure leaves the window. A successful handshake does not reset a count.
