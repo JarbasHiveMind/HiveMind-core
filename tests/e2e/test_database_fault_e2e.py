@@ -66,6 +66,12 @@ class Home:
         self.client.emitter.on("close", lambda *_: self.closes.append(1))
         assert _wait_for(lambda: self.protocol.clients)
         self.connection, = self.protocol.clients.values()
+        # The server can still read the row for the HELLO here. That read would
+        # put the row back in the cache after a test drops it.
+        self.say("ready")
+        assert _wait_for(lambda: self.heard == ["ready"]), self.heard
+        assert self.keepalive()  # the loop is done with the message
+        self.heard.clear()
 
     def say(self, text):
         self.client.emit(Message(UTTERANCE, {"utterances": [text]}))
