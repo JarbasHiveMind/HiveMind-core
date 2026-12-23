@@ -81,7 +81,6 @@ def _ask(master, satellite, **fields):
     return arrived
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="HiveMind-core#488")
 def test_the_pipeline_of_the_hello_reaches_ovos(satellites):
     master, first, second = satellites
     _hello(second)
@@ -95,7 +94,6 @@ def test_the_pipeline_of_the_hello_reaches_ovos(satellites):
                               msg_type=HiveMessageType.BUS.value)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="HiveMind-core#488")
 def test_a_client_on_a_websocket_keeps_its_pipeline(tmp_path):
     shipped = Configuration()["intents"]["pipeline"]
     topology = TopologyBuilder()
@@ -129,7 +127,6 @@ def test_a_client_on_a_websocket_keeps_its_pipeline(tmp_path):
         topology.stop_all()
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="HiveMind-core#488")
 def test_a_satellite_that_returns_keeps_its_pipeline(satellites):
     master, first, _ = satellites
     _hello(first, pipeline=["pipeline-of-the-first-connection"])
@@ -142,7 +139,6 @@ def test_a_satellite_that_returns_keeps_its_pipeline(satellites):
     assert _ask(master, first).context["session"].get("pipeline") == OWN_PIPELINE
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="HiveMind-core#488")
 @pytest.mark.parametrize("absent", [None, []])
 def test_an_absent_pipeline_of_a_message_keeps_the_one_of_the_hello(satellites, absent):
     master, first, _ = satellites
