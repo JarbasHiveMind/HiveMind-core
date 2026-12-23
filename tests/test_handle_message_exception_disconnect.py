@@ -77,9 +77,10 @@ def test_handler_exception_on_wire_message_still_disconnects():
 def test_a_route_that_is_not_a_list_does_not_raise():
     proto = _make_protocol()
     client = _make_client()
+    message = HiveMessage(HiveMessageType.BUS, payload=Message("speak"))
+    message.replace_route("text")
 
-    proto.handle_message(HiveMessage(
-        HiveMessageType.BUS, payload=Message("speak"), route="text"), client)
+    proto.handle_message(message, client)
 
     assert client.disconnect.call_args.args[0] == 1011
 
@@ -90,7 +91,7 @@ def test_a_wrong_hop_is_refused_before_a_handler_reads_it():
     ping = HiveMessage(HiveMessageType.PING, {"flood_id": "f1", "peer": "sat"})
 
     proto.handle_message(HiveMessage(
-        HiveMessageType.PROPAGATE, ping, route=[{"source": [1]}]), client)
+        HiveMessageType.PROPAGATE, ping, route=[{"source": "sat", "targets": 5}]), client)
 
     client.disconnect.assert_not_called()
     denied = client.send.call_args.args[0].payload
