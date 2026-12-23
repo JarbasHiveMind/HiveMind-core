@@ -106,7 +106,47 @@ def test_one_transport_that_can_not_close_hides_no_other_client(idle):
     _revoke(SQLITE, m.other._connection.key)
 
     assert _wait_for(lambda: m.other_closed)
-    m.connection.disconnect.assert_called()
+    assert _wait_for(lambda: m.connection.disconnect.call_count >= 3)  # later passes
+
+
+def test_one_pass_closes_two_clients_that_leave_the_table_at_once(mesh):  # noqa: F811
+    """HTTP and MQTT remove the client from the table inside the close."""
+    m = mesh()
+    protocol = m.master.hm_protocol
+    protocol.revoke_check_interval = 0
+    m.start()
+    closed = []
+
+    def leave(client):
+        def disconnect(code=1000, reason=""):
+            if client.peer in protocol.clients:  # it calls disconnect again
+                closed.append((client, code, reason))
+                protocol.handle_client_disconnected(client)
+        return disconnect
+
+    both = [m.connection, m.other._connection]
+    assert list(protocol.clients.values()) == both
+    for client in both:
+        client.disconnect = leave(client)
+        _revoke(SQLITE, client.key)
+
+    protocol.close_revoked_clients()
+
+    assert closed == [(client, *REVOKED) for client in both]
+    assert protocol.clients == {}
+
+
+def test_a_pass_that_fails_does_not_end_the_check(idle):
+    m = idle()
+    check = m.protocol.close_revoked_clients
+    with patch.object(m.protocol, "close_revoked_clients",
+                      side_effect=RuntimeError("no pass")) as failing:
+        assert _wait_for(lambda: failing.call_count >= 2)
+    assert m.protocol.close_revoked_clients == check
+
+    _revoke(SQLITE, m.connection.key)
+
+    assert _wait_for(lambda: m.closed)
 
 
 def test_the_thread_ends_with_the_last_client_and_starts_with_the_next(idle):

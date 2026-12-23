@@ -420,7 +420,12 @@ class RevokeCheck:
 
     def _run(self, stop: threading.Event, interval: float) -> None:
         while not stop.wait(interval):
-            self.protocol.close_revoked_clients()
+            try:
+                self.protocol.close_revoked_clients()
+            except Exception:
+                # start() does nothing while this thread is registered, so an
+                # end here would stop the check until the server restarts
+                LOG.exception("the check for revoked clients failed")
             with self._lock:  # a client that connects now starts a new thread
                 if self._stop is stop and not self.protocol.clients:
                     self._stop = None
