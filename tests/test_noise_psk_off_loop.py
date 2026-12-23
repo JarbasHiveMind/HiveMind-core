@@ -41,6 +41,9 @@ PASSWORD = "site-password"
 class _Row:
     """A client row the way a database plugin hands it back."""
 
+    client_id = 1
+    api_key = "api-key"
+
     def __init__(self, metadata=None):
         self.metadata = metadata
 
@@ -57,6 +60,9 @@ class _Db:
         return False
 
     def get_client_by_api_key(self, key):
+        return self.row
+
+    def refresh(self, client_id):
         return self.row
 
     def update_item(self, user):

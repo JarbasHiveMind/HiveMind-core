@@ -8,7 +8,8 @@ no-op instead.
 """
 from unittest.mock import MagicMock
 
-from hivemind_core.protocol import HiveMindListenerProtocol
+from hivemind_core.protocol import (HiveMindClientConnection,
+                                    HiveMindListenerProtocol)
 
 
 def _make_protocol(db):
@@ -25,18 +26,25 @@ def _mock_db(returned_user):
     db.__enter__.return_value = db
     db.__exit__.return_value = False
     db.get_client_by_api_key.return_value = returned_user
+    db.refresh.return_value = returned_user
     return db
+
+
+def _make_client(proto, key):
+    return HiveMindClientConnection(
+        key=key, send_msg=MagicMock(), disconnect=MagicMock(),
+        handshake=MagicMock(), hm_protocol=proto)
 
 
 def test_missing_key_does_not_crash():
     db = _mock_db(None)
     proto = _make_protocol(db)
-    client = MagicMock(key="revoked-key")
+    client = _make_client(proto, "revoked-key")
 
     # must not raise AttributeError
     proto.update_last_seen(client)
 
-    db.get_client_by_api_key.assert_called_once_with("revoked-key")
+    db.get_client_by_api_key.assert_called_with("revoked-key")
     db.update_item.assert_not_called()
 
 
@@ -44,7 +52,7 @@ def test_present_key_updates_last_seen():
     user = MagicMock(last_seen=-1)
     db = _mock_db(user)
     proto = _make_protocol(db)
-    client = MagicMock(key="good-key")
+    client = _make_client(proto, "good-key")
 
     proto.update_last_seen(client)
 
