@@ -16,7 +16,7 @@ stays up.
 """
 import json
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from ovos_bus_client.message import Message
 from ovos_bus_client.session import Session
@@ -221,14 +221,59 @@ class TestNestedPayloadOfAWrongType(unittest.TestCase):
                 "msg_type": "escalate", "payload": {
                     "msg_type": "ping", "payload": [1]}}})
 
-    def test_a_ping_id_that_can_not_be_a_key(self):
-        for field in ("flood_id", "peer"):
-            for value in ([1], {"a": 1}):
-                ping = {"flood_id": "f1", "peer": "sat", field: value}
-                with self.subTest(ping=ping):
+    def test_a_null_payload(self):
+        """HIVEMIND-MSG-1 §4: null is not the empty object."""
+        for wrapper in WRAPPER_TYPES:
+            for inner in ("ping", "rendezvous", "hello", "intercom"):
+                nested = {"msg_type": inner, "payload": None}
+                with self.subTest(wrapper=wrapper, nested=nested):
+                    self._assert_dropped({"msg_type": wrapper, "payload": nested})
+
+    def test_an_envelope_field_of_a_wrong_type(self):
+        wrong = [{"metadata": value} for value in (
+                     5, True, "text", [1], {"query_id": [1]}, {"query_id": {"a": 1}},
+                     {"originator_peer": [1]}, {"responder_peer": {"a": 1}})]
+        wrong += [{"target_peers": value} for value in (5, True, "text", {"a": 1}, [[1]])]
+        for wrapper in WRAPPER_TYPES:
+            for field in wrong:
+                nested = {"msg_type": "bus", "payload": BAD_PAYLOAD}
+                with self.subTest(wrapper=wrapper, outer=field):
                     self._assert_dropped(
-                        {"msg_type": "propagate", "payload": {
+                        {"msg_type": wrapper, "payload": nested, **field})
+                with self.subTest(wrapper=wrapper, nested=field):
+                    self._assert_dropped(
+                        {"msg_type": wrapper, "payload": {**nested, **field}})
+
+    def test_null_envelope_fields_are_read_as_absent(self):
+        client, _ = self._receive(
+            {"msg_type": "query", "metadata": None, "target_peers": None,
+             "payload": {"msg_type": "bus", "payload": BAD_PAYLOAD,
+                         "metadata": None, "target_peers": None}})
+        self.assertNotIn("malformed_payload", _sent(client))
+        client.disconnect.assert_not_called()
+
+    def test_a_ping_without_a_usable_id_is_ignored(self):
+        """HIVEMIND-MSG-1 §4: no reply, no forward, and not a malformed message."""
+        good = {"flood_id": "f1", "peer": "sat"}
+        pings = [{}] + [{"flood_id": "f1"}, {"peer": "sat"}] + [
+            {**good, field: value} for field in good
+            for value in ([1], {"a": 1}, 5, 0, True, None, "")]
+        for wrapper in WRAPPER_TYPES:
+            for ping in pings:
+                with self.subTest(wrapper=wrapper, ping=ping):
+                    client, other = self._receive(
+                        {"msg_type": wrapper, "payload": {
                             "msg_type": "ping", "payload": ping}})
+                    client.send_msg.assert_not_called()
+                    other.send_msg.assert_not_called()
+                    client.disconnect.assert_not_called()
+                    self.assertEqual(client._malformed_count, 0)
+
+    def test_a_ping_with_no_wrapper_reaches_the_handler_of_a_subclass(self):
+        protocol = _make_protocol()
+        with patch.object(protocol, "handle_unknown_message") as handler:
+            self._receive({"msg_type": "ping", "payload": {}}, protocol)
+        handler.assert_called_once()
 
     def test_a_good_ping_is_forwarded(self):
         client, other = self._receive(
