@@ -10,6 +10,7 @@ import json
 import logging
 import math
 import os
+import re
 import threading
 import time
 import uuid
@@ -118,6 +119,29 @@ WRAPPER_TYPES = (HiveMessageType.PROPAGATE, HiveMessageType.BROADCAST,
 class IntercomPinUnavailable(RuntimeError):
     """The INTERCOM pin store could not be read or written; callers fail closed."""
 
+
+class NoisePinUnavailable(RuntimeError):
+    """The Noise pin of a client could not be read. That is not "no pin"."""
+
+
+#: The form in which released clients send their INTERCOM key. The bound is
+#: above an RSA key of 16384 bits.
+_PUBLIC_KEY_PEM = re.compile(
+    r"-----BEGIN PUBLIC KEY-----\r?\n[A-Za-z0-9+/=\r\n]{1,4096}"
+    r"-----END PUBLIC KEY-----[\r\n]*")
+
+
+def _is_public_key(value) -> bool:
+    """True when ``value`` is the PEM text of an RSA public key."""
+    if not isinstance(value, str) or not _PUBLIC_KEY_PEM.fullmatch(value):
+        return False
+    try:
+        RSA.import_key(value)
+    except (ValueError, IndexError, TypeError):
+        return False
+    return True
+
+
 class ProtocolVersion(IntEnum):
     ZERO = 0  # json only, no handshake, no binary
     ONE = 1  # handshake https://github.com/JarbasHiveMind/HiveMind-core/pull/29
@@ -171,6 +195,10 @@ OUTSTANDING_QUERY_MAX = 256
 # which no other party assigns. Recording it in HIVEMIND-NODE-1 is tracked on
 # the architecture lane.
 POLICY_KICK_CLOSE_CODE = 4003
+
+#: ``Client.api_key`` of a row whose client was revoked. The plugin contract
+#: keeps the row, so that its id is not used again (``AbstractDB.delete_item``).
+REVOKED_API_KEY = "revoked"
 
 
 def _handshake_failure_text(exc: BaseException) -> str:
@@ -400,6 +428,8 @@ class HiveMindClientConnection:
     # on the admission hot path. Not part of the public field set.
     _resolved_user: Optional[Client] = field(default=None, init=False, repr=False)
     _resolved_user_ts: float = field(default=0.0, init=False, repr=False)
+    # id of the row, kept over a read that found nothing
+    _row_id: Optional[int] = field(default=None, init=False, repr=False)
 
     # Appended to ``peer`` on a connection that does not hold the durable
     # identity of its client, and on one whose ``name::session_id`` string
@@ -496,23 +526,32 @@ class HiveMindClientConnection:
         Looks up by ``client_id`` (via ``db.refresh``) when available,
         falling back to the api-key path otherwise. Exceptions from the
         DB propagate — callers fail-closed.
+
+        The id is kept when a read returns None, which some backends do for
+        a failed read: a revoked row no longer has the access key, so a
+        lookup by key would never find the revoke.
         """
         if (not force
                 and self._resolved_user is not None
                 and time.time() - self._resolved_user_ts <= ttl):
             return self._resolved_user
-        client_id = getattr(self._resolved_user, "client_id", None)
-        if client_id is not None:
-            user = db.refresh(client_id)
+        self._keep_row_id()
+        if self._row_id is not None:
+            user = db.refresh(self._row_id)
         else:
             user = db.get_client_by_api_key(self.key)
         self._resolved_user = user
         self._resolved_user_ts = time.time()
         return self._resolved_user
 
+    def _keep_row_id(self) -> None:
+        if self._resolved_user is not None:
+            self._row_id = getattr(self._resolved_user, "client_id", None)
+
     def invalidate_user(self) -> None:
         """Drop the cached resolved user so the next ``resolve_user`` call
         forces a fresh DB lookup."""
+        self._keep_row_id()
         self._resolved_user = None
         self._resolved_user_ts = 0.0
 
@@ -991,7 +1030,8 @@ class HiveMindListenerProtocol:
         "invalid_noise_frame", "unencrypted_frame", "internal_error",
         "illegal_broadcast", "illegal_propagate", "illegal_query",
         "illegal_cascade", "illegal_escalate", "malformed_frame",
-        "handshake_rate_limited", "other",
+        "handshake_rate_limited", "client_revoked",
+        "other",
     })
     # backing store for ``recent_rejections``; None so a bypass-built
     # instance still sees a class default. One lock for every instance:
@@ -1446,7 +1486,7 @@ class HiveMindListenerProtocol:
         try:
             binding = self._noise_psk_binding(key[0])
             with self.db:
-                user = self._noise_psk_row(client)
+                user = self._fresh_row(client)
                 if user is None:
                     return
                 metadata = user.metadata if isinstance(user.metadata, dict) else {}
@@ -1765,7 +1805,12 @@ class HiveMindListenerProtocol:
         # framing only — a v3 session is encrypted by the Noise CipherStates
         # regardless (WIRE-1 §3).
         patterns = list(NOISE_PATTERNS)
-        if not self._get_pinned_client_noise_key(client):
+        try:
+            pinned = self._get_pinned_client_noise_key(client)
+        except NoisePinUnavailable as e:
+            self._refuse_without_noise_pin(client, e)
+            return
+        if not pinned:
             patterns = [p for p in patterns if p != NOISE_PATTERN_KK]
         payload = {
             # v3 clients read max_protocol_version from this payload to select the Noise handshake
@@ -1783,8 +1828,41 @@ class HiveMindListenerProtocol:
         # meanwhile derive its PSK so the two derivations overlap
         self._prewarm_noise_psk(client)
 
+    def _fresh_row(self, client: HiveMindClientConnection) -> Optional[Client]:
+        """The database row of ``client``, read for a write.
+
+        ``update_item`` replaces the whole row, so a write of a row that was
+        read earlier undoes a revoke or a grant made in between. The read goes
+        by row id, because a backend may cache its lookup by access key.
+        Returns None when the row is gone or revoked: it must not be written.
+        """
+        client.resolve_user(self.db)  # learns the row id
+        user = client.resolve_user(self.db, force=True)
+        if user is None or user.api_key == REVOKED_API_KEY:
+            return None
+        return user
+
+    def _close_if_revoked(self, client: HiveMindClientConnection,
+                          user: Optional[Client]) -> bool:
+        """Close the connection when ``user``, the row of ``client``, is
+        revoked. The other fields of a revoked row say nothing: a backend
+        leaves them at their defaults, which grant PROPAGATE.
+
+        No row is not a revoke. The plugins keep the row of a revoked client,
+        and some report a failed read as no row; a close would then cut off a
+        client for a database fault.
+        """
+        if user is None or user.api_key != REVOKED_API_KEY:
+            return False
+        LOG.warning(f"closing {client.peer}: its access key was revoked")
+        self.record_rejection(client, 1008, "client_revoked")
+        close_connection(client, 1008, "invalid api key")
+        return True
+
     def update_last_seen(self, client: HiveMindClientConnection):
-        """track timestamps of last client interaction"""
+        """Track the time of the last client interaction. A transport calls
+        this for a keepalive too, so an idle client that was revoked is
+        closed here."""
         update_interval = self.last_seen_update_interval
         mono_now = None
         if update_interval > 0:
@@ -1792,18 +1870,25 @@ class HiveMindListenerProtocol:
             last_update = self._last_seen_updates.get(client.key)
             if last_update is not None and mono_now - last_update < update_interval:
                 return
-        with self.db:
-            user = self.db.get_client_by_api_key(client.key)
-            if user is None:
-                # key was revoked / never existed — nothing to update
-                LOG.debug(f"can not update last seen, no client for key: {client.key}")
-                self._last_seen_updates.pop(client.key, None)
-                return
-            user.last_seen = time.time()
-            LOG.debug(f"updated last seen timestamp: {client.key} - {user.last_seen}")
-            self.db.update_item(user)
-            if mono_now is not None:
-                self._last_seen_updates[client.key] = mono_now
+        try:
+            with self.db:
+                user = self._fresh_row(client)
+                if user is None:
+                    # revoked, gone or unreadable: nothing to update
+                    LOG.debug(f"can not update last seen, no row for {client.peer}")
+                    self._last_seen_updates.pop(client.key, None)
+                    self._close_if_revoked(client, client.resolve_user(self.db))
+                    return
+                user.last_seen = time.time()
+                LOG.debug(f"updated last seen timestamp: {client.peer} - {user.last_seen}")
+                self.db.update_item(user)
+        except Exception:
+            # the caller can be a keepalive callback, where an exception
+            # drops the connection
+            LOG.exception(f"can not update last seen of {client.peer}")
+            return
+        if mono_now is not None:
+            self._last_seen_updates[client.key] = mono_now
 
     def handle_client_disconnected(self, client: HiveMindClientConnection):
         with self._identity_lock:
@@ -2175,6 +2260,8 @@ class HiveMindListenerProtocol:
             except Exception:
                 LOG.exception("handle_message: failed to resolve user for privilege refresh")
             else:
+                if self._close_if_revoked(client, user):
+                    return
                 if user is not None:
                     client.is_admin = user.is_admin
                     client.can_broadcast = user.can_broadcast
@@ -2505,8 +2592,9 @@ class HiveMindListenerProtocol:
         if user is None or not isinstance(user.metadata, dict):
             return None
         pinned = user.metadata.get("intercom_pubkey")
-        if pinned:
-            self.trusted_pubkeys[client.key] = pinned
+        if not pinned:
+            return None
+        self.trusted_pubkeys[client.key] = pinned
         return pinned
 
     def _pin_intercom_key(self, client: HiveMindClientConnection, pubkey: str) -> None:
@@ -2515,7 +2603,7 @@ class HiveMindListenerProtocol:
         failed write raises IntercomPinUnavailable and leaves memory alone."""
         try:
             with self.db:
-                user = self.db.get_client_by_api_key(client.key)
+                user = self._fresh_row(client)
                 if user is None:
                     raise IntercomPinUnavailable(
                         f"no client row for {client.peer} to pin against")
@@ -2535,22 +2623,40 @@ class HiveMindListenerProtocol:
         """Pinned Noise static public key for this client identity, if any.
 
         Pins live in the client database row's metadata (TOFU-then-pin,
-        CRYPTO-1 §3.5). Failures are treated as 'not pinned'.
+        CRYPTO-1 §3.5).
+
+        Raises NoisePinUnavailable when the row cannot be read. No row counts
+        as that too: the transport found one when it admitted this client,
+        and a backend can report a failed read as no row.
         """
         try:
             with self.db:
                 user = self.db.get_client_by_api_key(client.key)
-            if user is not None:
-                return (user.metadata or {}).get("noise_pubkey")
-        except Exception:
-            LOG.exception("failed to look up pinned noise key")
-        return None
+        except Exception as e:
+            raise NoisePinUnavailable(str(e)) from e
+        if user is None:
+            raise NoisePinUnavailable("the database has no row for this client")
+        return (user.metadata or {}).get("noise_pubkey")
+
+    def _refuse_without_noise_pin(self, client: HiveMindClientConnection,
+                                  error: NoisePinUnavailable) -> None:
+        """Close the connection because its pin is unknown.
+
+        The code is 1011 and not 1008: a client reads 1008 as a refused
+        identity and stops, and this client must try again.
+        """
+        LOG.error(f"refusing {client.peer}: cannot read its pinned Noise key: {error}")
+        client.noise_handshake = None
+        client.disconnected = True
+        client.noise_psk_pending = False
+        self.record_rejection(client, 1011, "internal_error")
+        close_connection(client, 1011, "client database unavailable")
 
     def _pin_client_noise_key(self, client: HiveMindClientConnection, pubkey: str) -> None:
         """Persist a client's Noise static public key against its identity."""
         try:
             with self.db:
-                user = self.db.get_client_by_api_key(client.key)
+                user = self._fresh_row(client)
                 if user is None:
                     return
                 user.metadata = user.metadata or {}
@@ -2657,7 +2763,11 @@ class HiveMindListenerProtocol:
                 self._abort_noise_handshake(
                     client, f"pattern/suite not offered: {pattern}/{suite}")
                 return
-            pinned = self._get_pinned_client_noise_key(client)
+            try:
+                pinned = self._get_pinned_client_noise_key(client)
+            except NoisePinUnavailable as e:
+                self._refuse_without_noise_pin(client, e)
+                return
             if pattern == NOISE_PATTERN_KK and not pinned:
                 self._abort_noise_handshake(client, "KKpsk0 without a pinned key")
                 return
@@ -2755,7 +2865,11 @@ class HiveMindListenerProtocol:
             return
 
         # TOFU-then-pin the node's static key (§3.5)
-        pinned = self._get_pinned_client_noise_key(client)
+        try:
+            pinned = self._get_pinned_client_noise_key(client)
+        except NoisePinUnavailable as e:
+            self._refuse_without_noise_pin(client, e)
+            return
         if pinned and transport.remote_static_key != pinned:
             self.record_rejection(client, 1008, "noise_pin_mismatch")
             # name the client by its row id, never by its access key. A warm
@@ -2831,8 +2945,12 @@ class HiveMindListenerProtocol:
                 return
         if "site_id" in payload:
             client.sess.site_id = client.site_id = payload["site_id"]
-        if "pubkey" in payload:
-            client.pub_key = payload["pubkey"]
+        pubkey = payload.get("pubkey")
+        if pubkey and not _is_public_key(pubkey):
+            LOG.warning(f"refusing the public key of {client.peer}: it is not "
+                        f"the PEM text of an RSA public key")
+        elif pubkey:
+            client.pub_key = pubkey
             LOG.debug(f"client sent public key")
             # TOFU pin: first pubkey seen for this access key becomes the
             # trust anchor for INTERCOM signature verification. A later HELLO
@@ -2853,7 +2971,8 @@ class HiveMindListenerProtocol:
                 LOG.warning(f"client {client.peer} presented a public key that "
                             f"does not match its pinned key; keeping the pin")
         else:
-            LOG.warning(f"client did NOT send public key")
+            # a client that does not use INTERCOM sends an empty string
+            LOG.debug("client did NOT send public key")
 
         LOG.debug(f"client site_id: {client.sess.site_id}")
         LOG.debug(f"client session_id: {client.sess.session_id}")

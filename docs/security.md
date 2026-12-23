@@ -65,6 +65,10 @@ client Noise static key contradicts the pinned key. If this client was reinstall
 
 Run `reset-noise-pin` only when you know that the client changed. The pin is the check that stops a second device that has the credentials of the client.
 
+When the server cannot read the pin from the database, it refuses the connection with close code 1011 and the reason `client database unavailable`. The client then tries again. The server never reads a database error as "no pin".
+
+The `pubkey` in the HELLO of a client is a second pin, for INTERCOM signatures. The server accepts only the PEM text of an RSA public key there. It ignores any other value, and it treats an empty string as "no key".
+
 ### Reconnects and second connections
 
 A client that comes back gets its former `peer` id and its former session. A reply that is ready after the return arrives, and so does a timer that was set before the drop. A reply that is ready while the client is away is lost. The server derives the session from the client row and its own key, so a restart of the server changes nothing. The client must send the same session id again: a client that picks a random one on each connection starts a new session.

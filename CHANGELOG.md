@@ -1,5 +1,49 @@
 # Changelog
 
+## [5.4.6a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.6a1) (2026-12-23)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.5a1...5.4.6a1)
+
+**Closed issues:**
+
+- A revoked client keeps PROPAGATE and its connection, and a stale row can undo the revoke [\#435](https://github.com/JarbasHiveMind/HiveMind-core/issues/435)
+
+**Merged pull requests:**
+
+- fix: a revoke closes the connection and is never written back [\#437](https://github.com/JarbasHiveMind/HiveMind-core/pull/437) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [5.4.5a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.5a1) (2026-12-23)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.4a1...5.4.5a1)
+
+**Merged pull requests:**
+
+- fix: a command fails when the database did not save its change [\#440](https://github.com/JarbasHiveMind/HiveMind-core/pull/440) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [5.4.4a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.4a1) (2026-12-23)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.3a1...5.4.4a1)
+
+**Merged pull requests:**
+
+- fix: migrate-db commits, and fails when the target lacks a client [\#439](https://github.com/JarbasHiveMind/HiveMind-core/pull/439) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [5.4.3a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.3a1) (2026-12-23)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.2a1...5.4.3a1)
+
+**Merged pull requests:**
+
+- fix: refuse a client whose pin is unreadable, pin only real keys [\#438](https://github.com/JarbasHiveMind/HiveMind-core/pull/438) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [5.4.2a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.2a1) (2026-12-23)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.1a1...5.4.2a1)
+
+**Merged pull requests:**
+
+- fix: a connection is no member of the mesh before its handshake [\#436](https://github.com/JarbasHiveMind/HiveMind-core/pull/436) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [5.4.1a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.1a1) (2026-12-22)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.0a1...5.4.1a1)
@@ -245,10 +289,6 @@
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.2.7a1...5.2.7a2)
 
-**Merged pull requests:**
-
-- chore: call the namespace salt what it is, the node's key [\#328](https://github.com/JarbasHiveMind/HiveMind-core/pull/328) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
-
 ## [5.2.7a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.2.7a1) (2026-09-17)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.2.6a1...5.2.7a1)
@@ -277,17 +317,9 @@
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.2.4a1...5.2.4a2)
 
-**Merged pull requests:**
-
-- add-client: --allow option and voice-satellite message-type defaults [\#330](https://github.com/JarbasHiveMind/HiveMind-core/pull/330) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
-
 ## [5.2.4a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.2.4a1) (2026-09-16)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.2.3a1...5.2.4a1)
-
-**Merged pull requests:**
-
-- fix: shut the Noise PSK worker pool down when it goes idle [\#338](https://github.com/JarbasHiveMind/HiveMind-core/pull/338) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
 
 ## [5.2.3a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.2.3a1) (2026-09-16)
 
@@ -335,41 +367,21 @@
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.1.4a3...5.1.4a4)
 
-**Merged pull requests:**
-
-- docs: correct fifteen CRYPTO-1 citations that name the wrong section [\#335](https://github.com/JarbasHiveMind/HiveMind-core/pull/335) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
-
 ## [5.1.4a3](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.1.4a3) (2026-09-13)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.1.4a2...5.1.4a3)
-
-**Merged pull requests:**
-
-- docs: cite CRYPTO-1 §4 for the INTERCOM origin pin, not §5 [\#332](https://github.com/JarbasHiveMind/HiveMind-core/pull/332) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
 
 ## [5.1.4a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.1.4a2) (2026-09-13)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.1.4a1...5.1.4a2)
 
-**Merged pull requests:**
-
-- docs: pre-release install, several nodes on one machine, reset-noise-pin [\#334](https://github.com/JarbasHiveMind/HiveMind-core/pull/334) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
-
 ## [5.1.4a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.1.4a1) (2026-09-13)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.1.3a1...5.1.4a1)
 
-**Merged pull requests:**
-
-- fix: name a missing network transport, and enable only installed ones [\#333](https://github.com/JarbasHiveMind/HiveMind-core/pull/333) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
-
 ## [5.1.3a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.1.3a1) (2026-09-11)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.1.2a1...5.1.3a1)
-
-**Merged pull requests:**
-
-- fix: pin a prerelease floor for ovoscope in the integration extra [\#326](https://github.com/JarbasHiveMind/HiveMind-core/pull/326) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
 
 ## [5.1.2a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.1.2a1) (2026-09-10)
 

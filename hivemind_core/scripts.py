@@ -96,6 +96,18 @@ def resolve_client(db: ClientDatabase, node_id) -> Optional[Client]:
     return None
 
 
+def save(db: ClientDatabase, written: bool) -> None:
+    """Commit, and end the command with an error when the change did not
+    reach the storage. ``written`` is the result of the write itself.
+
+    Call it before the command reports success.
+    """
+    if not written or not db.commit():
+        raise click.ClickException(
+            "the database did not save the change. Check that this user can "
+            "write to the database and that the disk is not full.")
+
+
 @click.group(help="HiveMind-core admin CLI.")
 def hmcore_cmds():
     pass
@@ -267,8 +279,7 @@ def add_client(name, access_key, password, admin, metadata, allow_weak_password,
         success = db.add_client(name, access_key, password=password,
                                 admin=admin, metadata=client_metadata,
                                 allowed_types=granted)
-        if not success:
-            raise ValueError(f"Error adding User to database: {name}")
+        save(db, success)
 
         # verify
         user = db.get_client_by_api_key(access_key)
@@ -319,7 +330,7 @@ def rename_client(node_id, name):
             return
         old_name = client.name
         client.name = name
-        db.update_item(client)
+        save(db, db.update_item(client))
         print(f"Renamed '{old_name}' to '{name}'")
 
 
@@ -356,7 +367,7 @@ def reset_noise_pin(node_id):
             return
         metadata.pop("noise_pubkey")
         client.metadata = metadata
-        db.update_item(client)
+        save(db, db.update_item(client))
         print(f"Forgot the pinned Noise key for {client.name}. "
               "Its next connection will pin the key it presents.")
 
@@ -373,7 +384,7 @@ def make_admin(node_id):
             print(f"{client.name} is already an administrator!")
             return
         client.is_admin = True
-        db.update_item(client)
+        save(db, db.update_item(client))
         print(f"Gave administrator powers to {client.name}")
 
 
@@ -389,7 +400,7 @@ def revoke_admin(node_id):
             print(f"{client.name} is not an administrator")
             return
         client.is_admin = False
-        db.update_item(client)
+        save(db, db.update_item(client))
         print(f"Revoked administrator powers for {client.name}")
 
 
@@ -415,7 +426,7 @@ def delete_client(node_id, yes):
                 "This permanently revokes its credentials."):
             print("Aborted.")
             return
-        db.delete_client(client.api_key)
+        save(db, db.delete_client(client.api_key))
         print("Revoked credentials!\n")
         print("Node ID:", client.client_id)
         print("Friendly Name:", client.name)
@@ -498,7 +509,7 @@ def allow_msg(args):
         new = [t for t in dict.fromkeys(types) if t not in client.allowed_types]
         for t in new:
             client.allowed_types.append(t)
-        db.update_item(client)
+        save(db, db.update_item(client))
         name = client.name
         for t in new:
             print(f"Allowed '{t}' for {name}")
@@ -522,7 +533,7 @@ def blacklist_msg(msg_type, node_id):
         # remove every copy: a row written before repeats were refused can
         # hold the type twice (HIVEMIND-POLICY-1 §4, a revocation takes effect)
         client.allowed_types = [t for t in client.allowed_types if t != msg_type]
-        db.update_item(client)
+        save(db, db.update_item(client))
         print(f"Blacklisted '{msg_type}' for {client.name}")
 
 
@@ -546,14 +557,14 @@ def toggle_capability(label: str, node_id, allow: bool) -> None:
                 print(f"Client {client.name} already allowed to send '{label}' messages")
                 exit()
             setattr(client, attr, True)
-            db.update_item(client)
+            save(db, db.update_item(client))
             print(f"Allowed '{label}' messages for {client.name}")
         else:
             if not getattr(client, attr):
                 print(f"Client '{client.name}' '{label}' messages already blacklisted")
                 return
             setattr(client, attr, False)
-            db.update_item(client)
+            save(db, db.update_item(client))
             print(f"Blacklisted '{label}' messages for {client.name}")
 
 
@@ -574,7 +585,7 @@ def allow_broadcast(node_id):
             print(f"Client {client.name} already allowed to send 'BROADCAST' messages")
             exit()
         client.can_broadcast = True
-        db.update_item(client)
+        save(db, db.update_item(client))
         print(f"Allowed 'BROADCAST' messages for {client.name}")
         if not client.is_admin:
             print(f"NOTE: {client.name} is not an admin, so it still can not broadcast")
@@ -590,7 +601,7 @@ def blacklist_broadcast(node_id):
             return
         if client.can_broadcast:
             client.can_broadcast = False
-            db.update_item(client)
+            save(db, db.update_item(client))
             print(f"Blacklisted 'BROADCAST' messages for {client.name}")
             return
         print(f"Client '{client.name}' 'BROADCAST' messages already blacklisted")
@@ -652,7 +663,7 @@ def _toggle_metadata_blacklist(metadata_key: str, value: str,
         new_meta = dict(client.metadata)
         new_meta[metadata_key] = bl
         client.metadata = new_meta
-        db.update_item(client)
+        save(db, db.update_item(client))
         verb = "Blacklisted" if add else "Unblacklisted"
         print(f"{verb} '{value}' for {client.name}")
 
@@ -729,7 +740,7 @@ def set_metadata(node_id, metadata, key, value, unset):
         if unset is not None:
             new_meta.pop(unset, None)
         client.metadata = new_meta
-        db.update_item(client)
+        save(db, db.update_item(client))
         print(f"Updated metadata for {client.name}:",
               json.dumps(client.metadata, sort_keys=True, ensure_ascii=False))
 
@@ -752,11 +763,25 @@ def migrate_db(from_module, to_module):
     cfg = {"name": "clients", "subfolder": "hivemind-core"}
     src = ClientDatabase(config={"module": from_module, from_module: cfg})
     dst = ClientDatabase(config={"module": to_module, to_module: cfg})
-    migrated = 0
-    for client in src:
-        dst.db.add_item(client)
-        migrated += 1
-    dst.sync()
+    clients = list(src)
+    for client in clients:
+        if not dst.db.add_item(client):
+            raise click.ClickException(
+                f"{to_module} refused client {client.client_id}; "
+                f"the migration is not complete.")
+    if not dst.db.commit():
+        raise click.ClickException(
+            f"{to_module} could not save the clients; nothing was migrated.")
+    # a new instance reads what was stored, not what this process holds
+    stored = ClientDatabase(config={"module": to_module, to_module: cfg})
+    missing = [c.client_id for c in clients
+               if getattr(stored.get_client_by_id(c.client_id), "api_key", None)
+               != c.api_key]
+    if missing:
+        raise click.ClickException(
+            f"{to_module} does not hold {len(missing)} of {len(clients)} "
+            f"client(s) after the write: {missing}")
+    migrated = len(clients)
     print(f"Migrated {migrated} client(s) from {from_module} to {to_module}.")
 
 

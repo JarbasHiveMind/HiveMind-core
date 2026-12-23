@@ -51,8 +51,10 @@ dependencies = [
     "ovos-bus-client>=2.8.3a1",
     # 1.0.4a1 makes store() atomic; before it a failed save truncates server.json
     "json-database>=1.0.4a1",
-    "hivemind-sqlite-database>=0.4.0a2",
-    "hivemind-json-db-plugin>=0.0.3a2",
+    # these raise when a read fails; earlier ones report "no such client",
+    # and a transport then refuses a valid access key
+    "hivemind-sqlite-database>=0.4.4a1",
+    "hivemind-json-db-plugin>=0.0.8a1",
     # 1.0.0a1 drops the legacy crypto_key/handshake_enabled/require_crypto reads
     # (v3-Noise-only companion); the pre-1.0 line reads fields this core removed.
     # 1.0.1a1 guards against a None frame during inbound multi-frame Noise

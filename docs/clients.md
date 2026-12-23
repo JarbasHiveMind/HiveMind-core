@@ -26,6 +26,8 @@ Allowed Message Types: ovos.utterance.handle, recognizer_loop:utterance
 
 The commands also write log lines to the terminal. The examples on this page omit them.
 
+A command that cannot save its change prints `Error: the database did not save the change` and exits with code 1.
+
 ## Steps
 
 ### Add a client
@@ -128,6 +130,8 @@ Password: correct-horse-battery-staple-91
 ```
 
 Without `--yes`, the command asks for confirmation.
+
+A connected client loses its connection too, with close code 1008 and the reason `invalid api key`. This occurs at its next message, or at its next keepalive on a transport that reports one, such as the websocket. The server can use a client row for 5 seconds before it reads it again, and it handles a keepalive at most once per `last_seen_update_interval`.
 
 ## Reference
 
