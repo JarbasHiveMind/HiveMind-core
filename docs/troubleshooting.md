@@ -45,6 +45,9 @@ The client has no message types. Grant them with `hivemind-core allow-msg ovos.u
 | `too many failed handshakes` | the access key or the IP reached the handshake rate limit | make sure that the client has the correct password, then wait for `handshake_failure_window` seconds |
 | `this node requires protocol v3 (the Noise handshake)` | the client cannot do the Noise handshake, or it gave no password | upgrade the client library (`hivemind-bus-client`) |
 | `pattern/suite not offered` | the client picked a Noise pattern or suite that the hub did not offer | upgrade the client library |
+| `it gave no sign of life in 3.0 s` | the client came back while its dead connection was still open | none; the client keeps its session |
+| `bytes while it waited for a sign of life of another connection` | the client sent more than 32 MiB before the server knew if its first connection is still there | send large data after the connection is ready |
+| `another live connection of this client holds its durable session` | two programs use one identity, or the transport of the first connection cannot ask for a sign of life | give each program its own client row and its own identity |
 
 A wrong password fails on the client side. The hub sees a client that closes the connection during the handshake, and counts a failed handshake. Compare the password on the client with the output of `hivemind-core export-clients`.
 
@@ -78,7 +81,7 @@ The hub sends these messages on the agent bus. Use them to watch connections fro
 | `hive.client.disconnect` | `key`, `peer` |
 | `hive.client.connection.error` | `error`, `peer` |
 
-`key` is the access key, and two connections can share it. `peer` is different for each connection.
+`key` is the access key, and two connections can share it. `peer` is different for each live connection. A client that comes back can get its former `peer` again.
 
 ---
 [← Plugins](plugins.md) · [Home](index.md) · [Contributing and tests →](contributing.md)

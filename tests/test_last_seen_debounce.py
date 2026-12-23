@@ -50,6 +50,7 @@ def _client(peer="peer", key="access-key"):
         is_admin=False,
         noise_handshake=None,
         noise_transport=None,
+        _closed=False,
         layer1_session_id="nonce:a-session",
         sess=SimpleNamespace(session_id="a-session",
                              serialize=MagicMock(return_value={})),

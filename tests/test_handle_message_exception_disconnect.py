@@ -31,6 +31,8 @@ def _make_client():
     client = MagicMock()
     client.peer = "satellite::abc"
     client.is_admin = False
+    client._closed = False
+    client._waiting = None
     return client
 
 

@@ -38,6 +38,7 @@ from hivemind_bus_client.encryption import (SupportedEncodings, SupportedCiphers
 try:
     from hivemind_bus_client.noise import (NOISE_SUPPORTED, NOISE_PATTERNS, NOISE_SUITES,
                                            NOISE_PATTERN_KK, NoiseTransport, CHUNK_SIZE,
+                                           MAX_REASSEMBLY_BYTES,
                                            NoiseHandshakeFailed, NoiseTransportFailed,
                                            build_prologue, noise_protocol_name,
                                            start_noise_handshake, derive_psk)
@@ -50,6 +51,7 @@ except ImportError:
     NOISE_SUPPORTED = False
     NOISE_PATTERNS, NOISE_SUITES = [], []
     NOISE_PATTERN_KK = "KKpsk0"
+    MAX_REASSEMBLY_BYTES = 0
 
     class NoiseHandshakeFailed(Exception):
         """Stub: protocol v3 unavailable."""
@@ -365,6 +367,12 @@ class HiveMindClientConnection:
     # large messages then use as few frames as possible, because a bounded
     # queue that drops one frame breaks the Noise session
     polled: bool = False
+    # ``ask_alive(timeout, answer)``, set by a network transport that can ask
+    # its peer for a sign of life. It returns at once and later calls
+    # ``answer(True)``, or ``answer(False)`` after ``timeout`` seconds of
+    # silence or when the connection closes; exactly one call, on any thread.
+    # None: the transport cannot ask, and the connection counts as alive.
+    ask_alive: Optional[Callable[[float, Callable[[bool], None]], None]] = None
 
     pub_key: Optional[str] = None  # TODO add field to database
 
@@ -423,9 +431,28 @@ class HiveMindClientConnection:
     # id of the row, kept over a read that found nothing
     _row_id: Optional[int] = field(default=None, init=False, repr=False)
 
-    # Appended to ``peer`` when another live connection already owns the same
-    # ``name::session_id`` string. See ``handle_hello_message``.
+    # Appended to ``peer`` on a connection that does not hold the durable
+    # identity of its client, and on one whose ``name::session_id`` string
+    # another client already owns. See ``handle_hello_message``.
     _peer_suffix: str = field(default="", init=False, repr=False)
+
+    # The durable session namespace of the client, on the one live connection
+    # that holds it; empty on every other connection (HIVEMIND-BRIDGE-1 §4)
+    _durable_namespace: str = field(default="", init=False, repr=False)
+    # True once an authenticated HELLO decided whether this connection holds
+    # the durable identity. The decision stands for the connection's life.
+    _identity_settled: bool = field(default=False, init=False, repr=False)
+    # Messages that wait, in order, while the holder of the durable identity
+    # is asked for a sign of life; None when nothing waits
+    _waiting: Optional[deque] = field(default=None, init=False, repr=False)
+    # Size of the messages that arrived while the question was open
+    _waiting_bytes: int = field(default=0, init=False, repr=False)
+    # The holder that gave a sign of life to this connection's question
+    _live_holder: Optional['HiveMindClientConnection'] = field(
+        default=None, init=False, repr=False)
+    # True once ``handle_client_disconnected`` ran. ``disconnected`` is not
+    # enough: a handshake abort sets it before the transport reports the close.
+    _closed: bool = field(default=False, init=False, repr=False)
 
     # NODE-1 §4: set once this connection has had a PROPAGATE/CASCADE
     # refused for crossing ``max_flood_hops``. Resets to False on reconnect
@@ -461,56 +488,24 @@ class HiveMindClientConnection:
 
     @property
     def session_namespace(self) -> str:
-        """A DURABLE, identity-scoped namespace token for this client's
-        Layer-1 sessions (HIVEMIND-BRIDGE-1 §4).
+        """The token that namespaces this connection's Layer-1 sessions
+        (HIVEMIND-BRIDGE-1 §4).
 
-        Unlike :attr:`conn_nonce`, which is reminted on every reconnect,
-        this token is derived from the client's durable DB identity, so a
-        satellite that drops and reconnects keeps the same namespace: a
-        session minted before the drop stays routable afterwards, and a
-        scheduler-replayed message carrying that old session_id remains
-        deliverable.
+        On the one live connection that holds the durable identity of its
+        client, this is the client's durable namespace: a satellite that
+        drops and reconnects keeps it, so a reply or a timer of a session
+        from before the drop stays deliverable. On every other connection it
+        is :attr:`conn_nonce`, so no two live connections share a session.
 
-        The token is ``sha256(f"{node_salt}:{client_id}")[:16]`` where
-        ``client_id`` is the durable DB row id (via :meth:`resolve_user`,
-        which already caches with a TTL) and ``node_salt`` is the node's
-        persistent public key (:attr:`NodeIdentity.public_key`, the
-        same identity the node persists on disk), so the namespace also
-        survives a node restart. The token IDENTIFIES, it does not
-        AUTHENTICATE: possession grants nothing and admission still runs
-        the ACL. It is derived from the durable client identity, NOT the
-        secret access key (session_ids are visible to every bus observer),
-        and node-salted so the same client is not linkable across nodes. The
-        salt also hides the small integer client_id, so the token is not
-        enumerable.
-
-        Falls back to :attr:`conn_nonce` when no DB is reachable or the
-        client_id cannot be resolved (unauthenticated/edge), so nothing
-        crashes — at the cost of losing reconnect durability for that
-        connection.
+        The token IDENTIFIES, it does not AUTHENTICATE: possession grants
+        nothing and admission still runs the ACL.
         """
-        db = getattr(getattr(self, "hm_protocol", None), "db", None)
-        client_id = None
-        if db is not None:
-            try:
-                user = self.resolve_user(db)
-                client_id = getattr(user, "client_id", None)
-            except Exception:
-                LOG.debug("session_namespace: failed to resolve user; "
-                          "falling back to conn_nonce", exc_info=True)
-        if client_id is None:
-            LOG.debug("session_namespace: no durable client_id; "
-                      "falling back to per-connection nonce")
-            return self.conn_nonce
-        identity = getattr(getattr(self, "hm_protocol", None), "identity", None)
-        node_salt = getattr(identity, "public_key", None) or ""
-        return hashlib.sha256(
-            f"{node_salt}:{client_id}".encode()).hexdigest()[:16]
+        return self._durable_namespace or self.conn_nonce
 
     @property
     def layer1_session_id(self) -> str:
         """The orchestrator-side (Layer-1) session id for this connection's
-        CURRENT declared session — the durable ``session_namespace``
+        CURRENT declared session — the ``session_namespace``
         namespaces the client-declared session_id, so two connections that
         chose the same name get distinct Layer-1 sessions (HIVEMIND-BRIDGE-1
         §4) while one connection's distinct declared sessions (a re-HELLO, or
@@ -518,10 +513,9 @@ class HiveMindClientConnection:
         connection) stay distinct too — session travels per message, the
         client declares it.
 
-        The namespace is identity-scoped (see ``session_namespace``), so this
-        id — and the disconnect notification that carries it — is stable
-        across a reconnect: it matches the id ``_install_client_session``
-        stamped on the connection's inbound bus messages."""
+        The disconnect notification carries this id: it matches the id
+        ``_install_client_session`` stamped on the connection's inbound bus
+        messages."""
         return f"{self.session_namespace}:{self.sess.session_id}"
 
     def resolve_user(self, db, ttl: float = 5.0,
@@ -1045,6 +1039,15 @@ class HiveMindListenerProtocol:
     _recent_rejections = None
     _recent_kicks = None
     _rejections_lock = threading.Lock()
+    # seconds the holder of a durable identity has to give a sign of life when
+    # another connection of the same client arrives
+    liveness_timeout = 3.0
+    # A connection may send this much while it waits for that sign of life: the
+    # largest message that the Noise transport accepts can always wait.
+    max_waiting_bytes = MAX_REASSEMBLY_BYTES
+    # One lock for every instance: the sections it guards are rare and short.
+    # Never held across a call to a transport or a plugin.
+    _identity_lock = threading.Lock()
     query_timeout = 8.0  # seconds to wait for the local agent to answer a QUERY/CASCADE
     default_lang = "en-US"
 
@@ -1888,6 +1891,12 @@ class HiveMindListenerProtocol:
             self._last_seen_updates[client.key] = mono_now
 
     def handle_client_disconnected(self, client: HiveMindClientConnection):
+        with self._identity_lock:
+            # a replaced connection is torn down here before its transport
+            # reports the close, and that report must not run this again
+            if client._closed:
+                return
+            client._closed = True
         client.disconnected = True
         if client.noise_handshake is not None and client.noise_transport is None:
             # gone between Noise message 2 and the end of the handshake: a
@@ -1908,7 +1917,12 @@ class HiveMindListenerProtocol:
         except:
             LOG.exception("error on disconnect agent callback")
 
-        self.clients.pop(client.peer, None)
+        with self._identity_lock:
+            # the entry can belong to a newer connection of the same client,
+            # and so can everything below that is keyed on the peer id
+            owns_peer = self.clients.get(client.peer, client) is client
+            if owns_peer:
+                self.clients.pop(client.peer, None)
         # snapshot: a reconnect on another thread can insert while we iterate
         if not any(conn.key == client.key for conn in list(self.clients.values())):
             self._last_seen_updates.pop(client.key, None)
@@ -1930,14 +1944,14 @@ class HiveMindListenerProtocol:
         # for 256-entry cap churn to evict them.
         with self._pending_cascades_lock:
             for query_id in [qid for qid, c in self._pending_cascades.items()
-                              if c.originator_peer == client.peer]:
+                              if owns_peer and c.originator_peer == client.peer]:
                 self._pending_cascades.pop(query_id, None)
         # participation-binding state whose return path is this connection is
         # dead once it has disconnected — no future answer can reach it — so
         # purge it now instead of waiting for TTL/cap reclaim (MSG-1 §5.2).
         with self._outstanding_queries_lock:
             for qid in [q for q, (peer, _) in self._outstanding_queries.items()
-                        if peer == client.peer]:
+                        if owns_peer and peer == client.peer]:
                 self._outstanding_queries.pop(qid, None)
         client.disconnect()
         context = {"source": client.peer}
@@ -2084,12 +2098,145 @@ class HiveMindListenerProtocol:
         )
         self._emit_lifecycle(client, message)
 
-    def handle_message(self, message: HiveMessage, client: HiveMindClientConnection):
-        """
-        message (HiveMessage): HiveMind message object
+    def _durable_namespace_of(self, client: HiveMindClientConnection) -> str:
+        """The durable session namespace of the client behind ``client``, or
+        an empty string when this connection may not use it.
 
-        Process message from client, decide what to do internally here
+        HIVEMIND-BRIDGE-1 §4 gives the durable identity only to a connection
+        that proved the static key pinned for the client. HELLO is accepted
+        in the clear, so the access key alone reaches this check.
+
+        The token is derived from the row id and the node's persistent public
+        key, so it survives a reconnect and a restart of the node. It is not
+        derived from the access key, because every bus observer sees it, and
+        the salt keeps one client unlinkable across nodes.
         """
+        if client.noise_transport is None:
+            return ""
+        try:
+            with self.db:
+                user = self.db.get_client_by_api_key(client.key)
+        except Exception:
+            LOG.exception(f"cannot read the client row of {client.peer}; its "
+                          f"session does not survive a reconnect")
+            return ""
+        pin = (user.metadata or {}).get("noise_pubkey") if user else None
+        if not pin or client.noise_transport.remote_static_key != pin:
+            return ""
+        node_salt = self.identity.public_key or ""
+        return hashlib.sha256(
+            f"{node_salt}:{user.client_id}".encode()).hexdigest()[:16]
+
+    def _durable_holder(self, namespace: str) -> Optional[HiveMindClientConnection]:
+        """The live connection that holds the durable identity ``namespace``."""
+        return next((conn for conn in list(self.clients.values())
+                     if conn._durable_namespace == namespace
+                     and not conn._closed), None)
+
+    def _question_holder(self, hello: HiveMessage,
+                         client: HiveMindClientConnection) -> bool:
+        """Ask the connection that holds this client's durable identity for a
+        sign of life. Return True when ``client`` waits for the answer.
+        """
+        if client._identity_settled:
+            return False
+        namespace = self._durable_namespace_of(client)
+        holder = self._durable_holder(namespace) if namespace else None
+        if holder is None or holder.ask_alive is None \
+                or holder is client._live_holder:
+            return False
+        with self._identity_lock:
+            if client._waiting is None:
+                client._waiting = deque([hello])
+        LOG.debug(f"asking {holder.peer} for a sign of life: another "
+                  f"connection of the same client arrived")
+        holder.ask_alive(self.liveness_timeout,
+                         lambda alive: self._holder_answered(holder, client, alive))
+        return True
+
+    def _holder_answered(self, holder: HiveMindClientConnection,
+                         client: HiveMindClientConnection, alive: bool) -> None:
+        """Replace a silent ``holder``, then let ``client`` continue.
+
+        The transport of ``holder`` runs this, so an error that belongs to
+        ``client`` must not leave it.
+        """
+        if client._closed:
+            return  # nobody is left to take the place of the holder
+        try:
+            self._continue_after_question(holder, client, alive)
+        except Exception:
+            LOG.exception(f"closing {client.peer}: a message that waited for "
+                          f"a sign of life of {holder.peer} failed")
+            with self._identity_lock:
+                client._waiting = None
+            self.record_rejection(client, 1011, "internal_error")
+            close_connection(client, 1011, "internal error")
+
+    def _continue_after_question(self, holder: HiveMindClientConnection,
+                                 client: HiveMindClientConnection,
+                                 alive: bool) -> None:
+        if alive:
+            client._live_holder = holder
+        elif not holder._closed:
+            LOG.warning(f"closing {holder.peer}: it gave no sign of life in "
+                        f"{self.liveness_timeout} s and another connection "
+                        f"of the same client takes its place")
+            self.handle_client_disconnected(holder)
+        while True:
+            with self._identity_lock:
+                if client._closed or not client._waiting:
+                    client._waiting = None
+                    return
+                message = client._waiting[0]
+            if message.msg_type == HiveMessageType.HELLO \
+                    and self._question_holder(message, client):
+                return  # another connection became the holder meanwhile
+            client._waiting.popleft()
+            self._dispatch_message(message, client)
+
+    def handle_message(self, message: HiveMessage, client: HiveMindClientConnection):
+        """Process a message from a client.
+
+        The first HELLO of a client that already has a live connection waits
+        until that connection gave a sign of life or was replaced, and so do
+        the messages after it. The caller never blocks on the answer.
+        """
+        size = 0
+        if client._waiting is not None and not client._closed:
+            if not self._payload_is_usable(message, client):
+                return
+            if message.msg_type == HiveMessageType.BINARY:
+                size = len(message.payload) + len(json.dumps(message.metadata))
+            else:
+                size = len(message.serialize())
+        with self._identity_lock:
+            if client._closed:
+                # a replaced connection can still flush what it had buffered
+                LOG.debug(f"dropping a {message.msg_type} message from the "
+                          f"closed connection {client.peer}")
+                return
+            waits = client._waiting is not None
+            if waits:
+                client._waiting.append(message)
+                client._waiting_bytes += size
+        if waits:
+            if client._waiting_bytes > self.max_waiting_bytes:
+                LOG.warning(f"closing {client.peer}: it sent more than "
+                            f"{self.max_waiting_bytes} bytes while it waited "
+                            f"for a sign of life of another connection")
+                self.record_rejection(client, 1009, "other")
+                close_connection(client, 1009, "too much data")
+                # now, not when the transport reports the close: the frames
+                # that are still in its buffer must not wait or run
+                self.handle_client_disconnected(client)
+            return
+        if message.msg_type == HiveMessageType.HELLO \
+                and self._question_holder(message, client):
+            return
+        self._dispatch_message(message, client)
+
+    def _dispatch_message(self, message: HiveMessage, client: HiveMindClientConnection):
         # BEFORE the debug log below: rendering a HiveMessage calls as_json,
         # which asserts the payload is a dict, so a frame with a payload of
         # ``7`` or ``[1, 2]`` crashes on the log line, not in a handler.
@@ -2838,26 +2985,45 @@ class HiveMindListenerProtocol:
         # before the policy chain runs, so this remote "default" can never
         # reach the OVOS bus as the bare, device-local "default" session.
 
-        # a client that HELLOs again with a different session_id leaves a
-        # stale entry behind under its old peer id — drop it, or a later
-        # connection collides with a peer that no longer exists.
-        for peer, conn in list(self.clients.items()):
-            if conn is client and peer != client.peer:
-                self.clients.pop(peer)
+        # HIVEMIND-BRIDGE-1 §4: at most one live connection of a client holds
+        # its durable identity, the plain peer id and the durable session
+        # namespace together. A satellite that comes back finds the place
+        # free and resumes. Any other connection gets a private identity: a
+        # server-generated suffix (BRIDGE-1 §3.1) and its own namespace, so
+        # neither connection receives the replies of the other.
+        namespace = ("" if client._identity_settled
+                     else self._durable_namespace_of(client))
+        with self._identity_lock:
+            if client._closed:
+                return
+            if not client._identity_settled:
+                client._identity_settled = True
+                if namespace and self._durable_holder(namespace) is None:
+                    client._durable_namespace = namespace
+                    client._peer_suffix = ""
+                elif not client._peer_suffix:
+                    client._peer_suffix = f"::{uuid.uuid4().hex[:8]}"
+                    if namespace:
+                        LOG.warning(f"another live connection of this client "
+                                    f"holds its durable session; '{client.peer}' "
+                                    f"gets a private one")
 
-        # HIVEMIND-BRIDGE-1 §3: every peer needs a distinct ``source``.
-        # ``name`` comes from the access key and ``session_id`` comes from
-        # this HELLO, so two connections that share an access key can ask
-        # for the same peer string. The second one would evict the first
-        # from ``self.clients`` and then receive its responses
-        # (HIVEMIND-AGENT-1 §3). Give the newcomer a server-generated
-        # suffix instead — BRIDGE-1 §3.1 allows exactly this.
-        other = self.clients.get(client.peer)
-        if other is not None and other is not client:
-            client._peer_suffix = f"::{uuid.uuid4().hex[:8]}"
-            LOG.warning(f"peer id collision on '{other.peer}'; the new "
-                        f"connection is now known as '{client.peer}'")
-        self.clients[client.peer] = client
+            # a client that HELLOs again with a different session_id leaves a
+            # stale entry behind under its old peer id — drop it, or a later
+            # connection collides with a peer that no longer exists.
+            for peer, conn in list(self.clients.items()):
+                if conn is client and peer != client.peer:
+                    self.clients.pop(peer)
+
+            # HIVEMIND-BRIDGE-1 §3: every peer needs a distinct ``source``.
+            # The names of two different clients can be equal on a transport
+            # that does not put the row id in them.
+            other = self.clients.get(client.peer)
+            if other is not None and other is not client and not other._closed:
+                client._peer_suffix = f"::{uuid.uuid4().hex[:8]}"
+                LOG.warning(f"peer id collision on '{other.peer}'; the new "
+                            f"connection is now known as '{client.peer}'")
+            self.clients[client.peer] = client
 
     def handle_bus_message(
             self, message: HiveMessage, client: HiveMindClientConnection
@@ -4204,14 +4370,9 @@ class HiveMindListenerProtocol:
 
         BRIDGE-1 §4: the namespace token IDENTIFIES, it does not
         AUTHENTICATE — possession grants nothing; admission still runs the
-        ACL. It is derived from the durable client identity (via
-        ``client.session_namespace``), not the secret access key, so a
-        session is a durable route that survives reconnect, and node-salted
-        so it is not linkable across nodes. Using the durable identity rather
-        than the per-connection ``conn_nonce`` is what keeps a session
-        routable across a reconnect (a new connection reuses the same
-        namespace) and across a hub restart (the salt is the persistent node
-        identity).
+        ACL. On the one live connection that holds the durable identity of
+        its client, the namespace survives a reconnect and a restart of the
+        node; on any other connection it is private to that connection.
         """
         return declared_id if is_admin else f"{client.session_namespace}:{declared_id}"
 
