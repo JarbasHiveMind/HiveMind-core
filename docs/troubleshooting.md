@@ -80,5 +80,7 @@ The hub sends these messages on the agent bus. Use them to watch connections fro
 
 `key` is the access key, and two connections can share it. `peer` is different for each connection.
 
+The server sends `hive.client.connect` when the handshake of the client is complete. A connection that closes before that gives no `hive.client.connect` and no `hive.client.disconnect`. The `on_connect` and `on_disconnect` callbacks of the plugins obey the same rule.
+
 ---
 [← Plugins](plugins.md) · [Home](index.md) · [Contributing and tests →](contributing.md)

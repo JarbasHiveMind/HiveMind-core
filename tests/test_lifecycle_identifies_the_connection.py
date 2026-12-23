@@ -32,6 +32,7 @@ def _client(proto, peer):
         key=SHARED_KEY, send_msg=MagicMock(), disconnect=MagicMock(),
         hm_protocol=proto)
     client.name = peer
+    client.reported = True  # the handshake is complete
     return client
 
 
@@ -72,6 +73,58 @@ class TestLifecyclePayloads(unittest.TestCase):
         client = _client(proto, "sat-a::1::kitchen::s1")
         data = self._emitted(proto, proto.handle_client_disconnected, client)[0].data
         self.assertIn("key", data)
+
+
+class TestReportsComeInPairs(unittest.TestCase):
+    """A plugin that counts connections needs one disconnect for each connect."""
+
+    def _reports(self, proto):
+        reports = []
+        for owner, callbacks in (("owner", proto.callbacks),
+                                 ("binary", proto.binary_data_protocol.callbacks),
+                                 ("agent", proto.agent_protocol.callbacks)):
+            for name in ("on_connect", "on_disconnect"):
+                setattr(callbacks, name,
+                        lambda _, report=f"{owner} {name}": reports.append(report))
+        proto._emit_lifecycle = lambda _, message: reports.append(message.msg_type)
+        return reports
+
+    def test_a_disconnect_that_the_transport_repeats_is_reported_once(self):
+        """The HTTP transport reports the disconnect, and its ``disconnect``
+        reports it again while the client is still registered."""
+        proto = _protocol()
+        reports = self._reports(proto)
+        client = _client(proto, "sat-a::1::kitchen")
+        registered = [client]
+
+        def disconnect(*_):
+            if registered:
+                proto.handle_client_disconnected(registered.pop())
+
+        client.disconnect = disconnect
+        proto.handle_client_disconnected(client)
+        self.assertEqual(registered, [])
+        self.assertEqual(sorted(reports), [
+            "agent on_disconnect", "binary on_disconnect",
+            "hive.client.disconnect", "owner on_disconnect"])
+
+    def test_a_connection_that_closed_during_its_handshake_is_not_reported(self):
+        """The MQTT transport closes idle connections from another thread."""
+        proto = _protocol()
+        reports = self._reports(proto)
+        client = _client(proto, "sat-a::1::kitchen")
+        client.reported = False
+        client.noise_handshake = MagicMock()
+
+        def split(_):
+            proto.handle_client_disconnected(client)
+            return MagicMock(remote_static_key=None)
+
+        with patch("hivemind_core.protocol.NoiseTransport", side_effect=split), \
+                patch.object(proto, "_get_pinned_client_noise_key",
+                             return_value=None):
+            proto._finish_noise_handshake(client)
+        self.assertEqual(reports, [])
 
 
 if __name__ == "__main__":
