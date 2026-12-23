@@ -525,6 +525,10 @@ class HiveMindClientConnection:
     # id of the row, kept over a read that found nothing
     _row_id: Optional[int] = field(default=None, init=False, repr=False)
 
+    # The pipeline that the HELLO of this client declared. ``sess.pipeline`` can
+    # not tell: ``Session`` fills an absent one from this server's configuration.
+    hello_pipeline: Optional[List[str]] = field(default=None, init=False, repr=False)
+
     # Appended to ``peer`` when another live connection already owns the same
     # ``name::session_id`` string. See ``handle_hello_message``.
     _peer_suffix: str = field(default="", init=False, repr=False)
@@ -3005,6 +3009,10 @@ class HiveMindListenerProtocol:
                         carrier = {**carrier,
                                    "session_id": client.sess.session_id}
                 client.sess = Session.deserialize(carrier)
+                # a malformed pipeline is not in the parsed session
+                declared = carrier.get("pipeline") if carrier else None
+                client.hello_pipeline = (
+                    declared if declared == client.sess.pipeline else None)
             except MalformedSession as e:
                 LOG.warning(f"malformed HELLO session from {client.peer}: {e}")
                 self._send_denied(
@@ -4468,8 +4476,8 @@ class HiveMindListenerProtocol:
         session (skill/intent injection mutations will land on this
         dict).
 
-        Copy ``client.sess.serialize()`` onto the message without
-        reattaching a stale pipeline. Blacklists are ``OVOSAgentPolicy``'s job.
+        A pipeline comes from the message, or else from the HELLO. The server
+        never adds one of its own. Blacklists are ``OVOSAgentPolicy``'s job.
 
         Per SESSION-1 §2: any session field carrying JSON ``null`` is
         malformed and MUST be treated as absent (not preserved). This
@@ -4490,13 +4498,9 @@ class HiveMindListenerProtocol:
         session = client.sess.serialize()
         overlay = {k: v for k, v in raw_session.items() if v is not None}
         session.update(overlay)
-        if raw_session.get("pipeline") is None:
-            # Each bus message owns its outbound pipeline; do not reattach
-            # one from the baseline. Per SESSION-1 §2 an explicit null
-            # pipeline is malformed and treated as absent; strip it here
-            # explicitly (serializers may render a None pipeline as [], which
-            # the generic null-strip below would not catch).
-            session.pop("pipeline", None)
+        if not raw_session.get("pipeline"):
+            # SESSION-1 §3.4: an empty pipeline is the same as an absent one
+            session["pipeline"] = copy.copy(client.hello_pipeline)
         # SESSION-1 §2: strip null-valued fields — null is malformed, treat as absent.
         session = {k: v for k, v in session.items() if v is not None}
         # HIVEMIND-BRIDGE-1 §4: session_id is a Layer-1 (orchestrator) identity
