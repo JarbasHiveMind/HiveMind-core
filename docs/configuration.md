@@ -71,6 +71,7 @@ To see the result, run `hivemind-core print-config`.
 | `handshake_failures_per_key` | `5` | failed handshakes for one access key, inside the window, that block that key; `0` turns the limit off |
 | `handshake_failures_per_ip` | `20` | failed handshakes from one source IP, inside the window, that block that IP; `0` turns the limit off |
 | `handshake_failure_window` | `60` | the length of the window for the two limits above, in seconds |
+| `handshake_timeout` | `30` | seconds that a connection has to complete its handshake; `0` sets no limit. See [Handshake time limit](#handshake-time-limit) |
 
 The `HIVEMIND_DISABLE_PASSWORD_STRENGTH_CHECK=1` environment variable also turns off the check at the handshake. The check at `add-client` always applies.
 
@@ -79,6 +80,12 @@ A transformer plugin loads only when its name is a key of its block, for example
 ### Handshake rate limit
 
 The hub counts failed handshakes for each access key and for each source IP. When a count reaches its limit inside `handshake_failure_window`, the hub refuses each handshake from that key or that IP until the oldest failure leaves the window. A successful handshake does not reset a count. The two limits must be non-negative integers. The hub refuses other values with a `ValueError`. [Security model](security.md#handshake-rate-limit) explains the defence.
+
+### Handshake time limit
+
+The server closes a connection that does not complete its handshake inside `handshake_timeout`, with close code 1013. The client can connect again. A closed connection of this kind does not count as a failed handshake, unless the server already sent its part of the Noise handshake.
+
+The first connection of a client includes the calculation of a key from the password. This takes seconds on a small board. A device that needs more time than the limit starts the calculation again at each attempt and never connects. Increase the limit for such a device, and for a transport that delivers messages slowly, such as one that reads a mailbox.
 
 ### Transports
 

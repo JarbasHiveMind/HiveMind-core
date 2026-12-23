@@ -1,0 +1,117 @@
+"""A connection that does not complete its handshake is closed at a limit."""
+import base64
+import json
+import os
+import struct
+import threading
+import time
+
+import pytest
+import websocket
+from hivemind_bus_client.client import HiveMessageBusClient
+from hivemind_bus_client.identity import NodeIdentity
+from hivemind_core.config import _DEFAULT
+from hivescope import TopologyBuilder
+from json_database import JsonStorage
+
+KEY, PASSWORD = "kitchen-key", "kitchen-password"
+LIMIT = 1.0
+
+
+def _wait_for(condition, timeout: float = 20.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+@pytest.fixture
+def master():
+    topology = TopologyBuilder()
+    node = topology.add_master("M0", use_loopback=True)
+    node.register_satellite(KEY, password=PASSWORD)
+    node.hm_protocol.handshake_timeout = LIMIT
+    topology.start_all()
+    yield node
+    topology.stop_all()
+
+
+@pytest.fixture
+def client(master, tmp_path):
+    host, port = master.network_protocol.url.rstrip("/").rsplit(":", 1)
+    identity = NodeIdentity(
+        identity_file=JsonStorage(os.path.join(tmp_path, "kitchen.json")))
+    identity.name = "kitchen"
+    client = HiveMessageBusClient(
+        key=KEY, password=PASSWORD, host=host, port=int(port),
+        useragent="kitchen", self_signed=False, identity=identity)
+    yield client
+    client.close()
+
+
+def _stranger(master):
+    auth = base64.b64encode(f"stranger:{KEY}".encode()).decode()
+    return websocket.create_connection(
+        f"{master.network_protocol.url}/?authorization={auth}", timeout=10)
+
+
+def _close_frame(sock):
+    """Read to the close frame, and return its code and its reason."""
+    while True:
+        frame = sock.recv_frame()
+        if frame.opcode == websocket.ABNF.OPCODE_CLOSE:
+            return struct.unpack("!H", frame.data[:2])[0], frame.data[2:].decode()
+
+
+def test_silent_connections_are_closed_at_the_limit(master):
+    start = time.monotonic()
+    socks = [_stranger(master) for _ in range(5)]
+    socks[0].send(json.dumps({"msg_type": "hello", "payload": {}}))
+
+    assert [_close_frame(s) for s in socks] == [
+        (1013, "handshake not complete in time")] * 5
+    assert LIMIT <= time.monotonic() - start < 5 * LIMIT
+    assert _wait_for(lambda: master.network_protocol._clients == [])
+    assert [r["reason"] for r in
+            master.hm_protocol.get_recent_rejections()] == ["handshake_timeout"] * 5
+    # one thread for all of them, and none when no connection waits
+    assert _wait_for(lambda: "hivemind-handshake-limit" not in
+                     [t.name for t in threading.enumerate()])
+
+
+def test_a_client_stays_after_the_limit(master, client):
+    closes = []
+    client.connect(site_id="kitchen")
+    client.wait_for_handshake(timeout=15)
+    client.emitter.on("close", lambda *_: closes.append(1))
+
+    assert not _wait_for(lambda: closes, 2 * LIMIT)
+    assert len(master.hm_protocol.clients) == 1
+
+
+def test_a_handshake_that_starts_too_late_is_not_a_failed_one(master):
+    """A slow device sends its first Noise message while the server closes the
+    connection. The server checked no password, so it counts no failure."""
+    protocol = master.hm_protocol
+    protocol.noise_psk(PASSWORD)  # nothing delays the server's answer
+    sock = _stranger(master)
+    assert _wait_for(protocol.get_recent_rejections)
+
+    sock.send(json.dumps({"msg_type": "shake", "payload": {"noise": {
+        "pattern": "XXpsk2", "suite": "25519_ChaChaPoly_SHA256",
+        "msg": "00" * 48}}}))
+
+    assert _wait_for(lambda: [r for r in master.recorder.snapshot()
+                              if r.direction == "in"])
+    assert _close_frame(sock) == (1013, "handshake not complete in time")
+    sock.close()
+    assert _wait_for(lambda: master.network_protocol._clients == [])
+    assert KEY not in protocol._key_failures._failures
+    assert [r["reason"] for r in
+            protocol.get_recent_rejections()] == ["handshake_timeout"]
+
+
+def test_the_default_limit():
+    assert _DEFAULT["handshake_timeout"] == 30
