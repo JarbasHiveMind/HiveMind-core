@@ -157,6 +157,11 @@ _DEFAULT = {
     # seconds on a small board, and a client that is closed before it ends starts
     # again. 0 sets no limit.
     "handshake_timeout": 120,
+
+    # Seconds between two checks of the connected clients for a revoked or
+    # changed access key. The server closes such a client, also when it is idle.
+    # 0 makes no check: the client is then closed at its next message.
+    "revoke_check_interval": 30,
 }
 
 

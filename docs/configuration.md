@@ -74,6 +74,7 @@ To see the result, run `hivemind-core print-config`.
 | `malformed_message_limit` | `10` | malformed messages from one connection, inside the window, that get a reply; `0` answers all of them. See [Security model](security.md#malformed-messages) |
 | `malformed_message_window` | `60` | the length of that window, in seconds |
 | `handshake_timeout` | `120` | seconds that a connection has to complete its handshake; `0` sets no limit. See [Handshake time limit](#handshake-time-limit) |
+| `revoke_check_interval` | `30` | seconds between two checks of the connected clients for a revoked access key; `0` makes no check. See [Remove a client](clients.md#remove-a-client) |
 
 The `HIVEMIND_DISABLE_PASSWORD_STRENGTH_CHECK=1` environment variable also turns off the check at the handshake. The check at `add-client` always applies.
 

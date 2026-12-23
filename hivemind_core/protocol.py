@@ -392,6 +392,41 @@ class HandshakeDeadlines:
                 LOG.exception(f"can not close {client.peer} at its handshake limit")
 
 
+class RevokeCheck:
+    """Calls ``close_revoked_clients`` at an interval while a client is connected.
+
+    A client that sends nothing is not looked up by anything else, and only
+    the websocket reports a keepalive. One thread serves all clients.
+    """
+
+    def __init__(self, protocol: "HiveMindListenerProtocol"):
+        self.protocol = protocol
+        self._stop: Optional[threading.Event] = None  # of the running thread
+        self._lock = threading.Lock()
+
+    def start(self, interval: float) -> None:
+        with self._lock:
+            if self._stop is not None:
+                return
+            self._stop = threading.Event()
+            threading.Thread(target=self._run, args=(self._stop, interval),
+                             daemon=True, name="hivemind-revoke-check").start()
+
+    def stop(self) -> None:
+        with self._lock:
+            if self._stop is not None:
+                self._stop.set()
+                self._stop = None
+
+    def _run(self, stop: threading.Event, interval: float) -> None:
+        while not stop.wait(interval):
+            self.protocol.close_revoked_clients()
+            with self._lock:  # a client that connects now starts a new thread
+                if self._stop is stop and not self.protocol.clients:
+                    self._stop = None
+                    return
+
+
 class UnencryptedMessageError(ValueError):
     """Raised when a cleartext frame arrives that is not part of key exchange.
 
@@ -1120,6 +1155,9 @@ class HiveMindListenerProtocol:
     handshake_timeout: float = field(default=0.0, init=False)
     _handshake_deadlines: Optional[HandshakeDeadlines] = field(
         default=None, init=False, repr=False)
+    # seconds between two checks for revoked clients; 0 makes no check
+    revoke_check_interval: float = field(default=0.0, init=False)
+    _revoke_check: Optional[RevokeCheck] = field(default=None, init=False, repr=False)
     # NODE-1 §4: set once a message from the upstream master has been refused
     # for crossing ``max_flood_hops`` on the way back down to satellites (see
     # ``_log_master_relay_ceiling_refusal``). There is exactly one upstream
@@ -1256,6 +1294,9 @@ class HiveMindListenerProtocol:
         cfg = get_server_config()
         self.handshake_timeout = _handshake_timeout(cfg)
         self._handshake_deadlines = HandshakeDeadlines(self._close_unfinished_handshake)
+        self.revoke_check_interval = _non_negative_float(
+            cfg.get("revoke_check_interval", 30), 30.0)
+        self._revoke_check = RevokeCheck(self)
         self.malformed_message_limit = _failure_limit(cfg, "malformed_message_limit", 10)
         self.malformed_message_window = _non_negative_float(
             cfg.get("malformed_message_window", 60), 60.0)
@@ -1789,10 +1830,13 @@ class HiveMindListenerProtocol:
         alone, the same as the idle release: it may carry the embedder's own
         work, and cancelling that is not this class's call.
 
+        The check for revoked clients stops, until the next client connects.
+
         The query workers are released too. Queued answers are dropped and
         running ones are left to finish on their daemon threads, so an answer
         stream that never ends does not hold the process open.
         """
+        self._revoke_check.stop()
         with self._query_pool_lock:
             query_executor = self._query_executor
             self._query_executor = None
@@ -1998,6 +2042,15 @@ class HiveMindListenerProtocol:
             self.record_rejection(client, 1008, "access_key_changed")
         close_connection(client, 1008, "invalid api key")
         return True
+
+    def close_revoked_clients(self) -> None:
+        """Close each connected client whose access key was revoked or changed."""
+        for client in list(self.clients.values()):
+            try:
+                self._close_if_revoked(client, client.resolve_user(self.db, force=True))
+            except Exception:
+                # one bad row or transport must not hide the other clients
+                LOG.exception(f"can not check if {client.peer} was revoked")
 
     def update_last_seen(self, client: HiveMindClientConnection):
         """Track the time of the last client interaction. A transport calls
@@ -3072,6 +3125,8 @@ class HiveMindListenerProtocol:
             LOG.warning(f"peer id collision on '{other.peer}'; the new "
                         f"connection is now known as '{client.peer}'")
         self.clients[client.peer] = client
+        if 0 < self.revoke_check_interval < math.inf:
+            self._revoke_check.start(self.revoke_check_interval)
 
     def handle_bus_message(
             self, message: HiveMessage, client: HiveMindClientConnection
