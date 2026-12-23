@@ -371,6 +371,44 @@ def test_a_thread_that_does_not_start_takes_no_slot(monkeypatch, busy):
     assert ran.wait(5)
 
 
+def test_a_pool_that_is_shut_down_refuses_a_job():
+    pool = _DaemonWorkerPool(1, "hm-closed")
+    pool.shutdown()
+    ran = threading.Event()
+
+    with pytest.raises(RuntimeError, match="after shutdown"):
+        pool.submit(ran.set)
+
+    assert not ran.wait(0.1)
+
+
+_open_pool = _DaemonWorkerPool.__init__
+
+
+def _closed_pool(pool, workers, name):
+    _open_pool(pool, workers, name)
+    pool.shutdown()
+
+
+@pytest.mark.parametrize("reason", ["can't start new thread", "after shutdown"])
+def test_the_log_gives_the_reason_when_a_query_gets_no_worker(monkeypatch, reason):
+    node = _make_node(lambda utterance, lang, client=None: iter(["never"]))
+    log = MagicMock()
+    monkeypatch.setattr("hivemind_core.protocol.LOG", log)
+    if reason == "after shutdown":
+        monkeypatch.setattr(_DaemonWorkerPool, "__init__", _closed_pool)
+    else:
+        monkeypatch.setattr(threading.Thread, "start",
+                            MagicMock(side_effect=RuntimeError(reason)))
+    asker = _client()
+
+    node.handle_query_message(_query(), asker)
+
+    assert reason in log.warning.call_args[0][0]
+    assert node._query_in_flight == 0
+    assert asker.sent[0].payload.payload.data["error"] == "no_answer"
+
+
 _STUCK_BACKEND_SCRIPT = """
 import sys, threading, time
 sys.path.insert(0, sys.argv[1])
