@@ -147,8 +147,9 @@ _DEFAULT = {
 
     # Seconds that a connection has to complete its handshake. The first
     # connection of a client derives a key with argon2id (64 MiB), which takes
-    # seconds on a small board. 0 sets no limit.
-    "handshake_timeout": 30,
+    # seconds on a small board, and a client that is closed before it ends starts
+    # again. 0 sets no limit.
+    "handshake_timeout": 120,
 }
 
 

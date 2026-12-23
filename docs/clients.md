@@ -133,6 +133,8 @@ Without `--yes`, the command asks for confirmation.
 
 A connected client loses its connection too, with close code 1008 and the reason `invalid api key`. This occurs at its next message, or at its next keepalive on a transport that reports one, such as the websocket. The server can use a client row for 5 seconds before it reads it again, and it handles a keepalive at most once per `last_seen_update_interval`.
 
+The same occurs when the access key of a client changes in the database, for example in an admin panel, or when its id gets another client. The connection used the old key, so the server closes it. The client then cannot connect until it has the new key.
+
 ## Reference
 
 Each command that takes `NODE_ID` also accepts the access key. Without `NODE_ID`, the command asks for the client. Run `hivemind-core <command> --help` for the options of a command.
@@ -155,7 +157,7 @@ Each command that takes `NODE_ID` also accepts the access key. Without `NODE_ID`
 | `set-metadata NODE_ID` | set client metadata: `--metadata JSON`, `--key K --value V`, or `--unset K` |
 | `reset-noise-pin NODE_ID` | forget the pinned Noise static key of a client |
 | `derive-psk --password P --node-id ID` | print the Noise pre-shared key for a device that cannot run argon2id |
-| `migrate-db --from MODULE --to MODULE` | copy all clients to another database backend; the source stays as it is |
+| `migrate-db --from MODULE --to MODULE [--replace]` | copy all clients to another database backend; the source stays as it is. The command stops and writes nothing when the target holds another client with the same id. With `--replace`, it replaces that client |
 | `policy list`, `policy test KEY TYPE` | show the policy chain, or test one message type for one client |
 | `print-config` | print the configuration |
 | `listen` | start the hub |

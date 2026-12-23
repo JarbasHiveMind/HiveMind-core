@@ -24,7 +24,7 @@ def _make_protocol():
     agent.get_bus.return_value = agent.bus
     agent.callbacks = MagicMock()
 
-    db_user = MagicMock()
+    db_user = MagicMock(api_key="test-key")
     db_user.allowed_types = ["recognizer_loop:utterance"]
     db_user.is_admin = False
 
@@ -58,7 +58,7 @@ def _make_client(protocol, sess, key="test-key", name="test-client"):
     client.name = name
     client.allowed_types = ["recognizer_loop:utterance"]
     client.noise_transport = MagicMock()  # the handshake is complete
-    client.admitted = True
+    client.reported = True
     return client
 
 

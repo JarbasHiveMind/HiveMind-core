@@ -22,7 +22,7 @@ def _make_protocol():
     agent.get_bus.side_effect = ConnectionError("no OVOS messagebus")
     agent.callbacks = MagicMock()
 
-    db_user = MagicMock()
+    db_user = MagicMock(api_key="test-key")
     db_user.allowed_types = ["recognizer_loop:utterance"]
     db_user.is_admin = False
 
@@ -44,7 +44,7 @@ def _make_client(protocol):
     client.allowed_types = ["recognizer_loop:utterance"]
     # an established Noise session that hands the plaintext to send_msg
     client.noise_transport = MagicMock()
-    client.admitted = True
+    client.reported = True
     client.noise_transport.send_message.side_effect = (
         lambda payload, raw_send, **_: raw_send(payload))
     return client

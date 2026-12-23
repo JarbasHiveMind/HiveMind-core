@@ -451,7 +451,7 @@ class HiveMindClientConnection:
     disconnected: bool = field(default=False, init=False, repr=False)
     # set while the plugins and the agent bus count this connection as a client:
     # from the end of its handshake until its disconnect is reported
-    admitted: bool = field(default=False, init=False, repr=False)
+    reported: bool = field(default=False, init=False, repr=False)
     # exact payloads of the cleartext HELLO + parameter HANDSHAKE sent to this
     # client, retained for Noise prologue binding (CRYPTO-1 §3.3)
     _hello_payload: Optional[dict] = field(default=None, init=False, repr=False)
@@ -1078,6 +1078,7 @@ class HiveMindListenerProtocol:
     # it lacked: three permissions still gate the five types, and QUERY stays
     # paired with ESCALATE and CASCADE with PROPAGATE (NODE-1 §4).
     REJECTION_REASONS = frozenset({
+        "access_key_changed",
         "invalid_key", "invalid_authorization", "protocol_v3_required",
         "noise_handshake_failed", "noise_pin_mismatch", "non_noise_frame",
         "invalid_noise_frame", "unencrypted_frame", "internal_error",
@@ -1143,7 +1144,7 @@ class HiveMindListenerProtocol:
         self.max_flood_hops = int(hops) if math.isfinite(hops) else 0
         cfg = get_server_config()
         self.handshake_timeout = _non_negative_float(
-            cfg.get("handshake_timeout", 30), 30.0)
+            cfg.get("handshake_timeout", 120), 120.0)
         self._handshake_deadlines = HandshakeDeadlines(self._close_unfinished_handshake)
         window = _non_negative_float(cfg.get("handshake_failure_window", 60), 60.0)
         self._key_failures = HandshakeFailureLimiter(
@@ -1850,28 +1851,39 @@ class HiveMindListenerProtocol:
         ``update_item`` replaces the whole row, so a write of a row that was
         read earlier undoes a revoke or a grant made in between. The read goes
         by row id, because a backend may cache its lookup by access key.
-        Returns None when the row is gone or revoked: it must not be written.
+        Returns None when the row is gone or no longer holds the access key of
+        ``client``: it must not be written.
         """
         client.resolve_user(self.db)  # learns the row id
         user = client.resolve_user(self.db, force=True)
-        if user is None or user.api_key == REVOKED_API_KEY:
+        if user is None or not self._holds_key(user, client):
             return None
         return user
 
+    @staticmethod
+    def _holds_key(user: Client, client: HiveMindClientConnection) -> bool:
+        return user.api_key == client.key and user.api_key != REVOKED_API_KEY
+
     def _close_if_revoked(self, client: HiveMindClientConnection,
                           user: Optional[Client]) -> bool:
-        """Close the connection when ``user``, the row of ``client``, is
-        revoked. The other fields of a revoked row say nothing: a backend
-        leaves them at their defaults, which grant PROPAGATE.
+        """Close the connection when ``user``, the row of ``client``, no longer
+        holds its access key: the key was revoked or changed, or the id has
+        another client. The other fields of the row then say nothing about
+        this connection: a revoked row has the defaults, which grant PROPAGATE.
 
         No row is not a revoke. The plugins keep the row of a revoked client,
         and some report a failed read as no row; a close would then cut off a
         client for a database fault.
         """
-        if user is None or user.api_key != REVOKED_API_KEY:
+        if user is None or self._holds_key(user, client):
             return False
-        LOG.warning(f"closing {client.peer}: its access key was revoked")
-        self.record_rejection(client, 1008, "client_revoked")
+        if user.api_key == REVOKED_API_KEY:
+            LOG.warning(f"closing {client.peer}: its access key was revoked")
+            self.record_rejection(client, 1008, "client_revoked")
+        else:
+            LOG.warning(f"closing {client.peer}: client {user.client_id} has "
+                        f"another access key in the database")
+            self.record_rejection(client, 1008, "access_key_changed")
         close_connection(client, 1008, "invalid api key")
         return True
 
@@ -1910,11 +1922,13 @@ class HiveMindListenerProtocol:
 
     def handle_client_disconnected(self, client: HiveMindClientConnection):
         client.disconnected = True
+        # taken first: ``client.disconnect()`` below can call this method again
+        reported, client.reported = client.reported, False
         if client.noise_handshake is not None and client.noise_transport is None:
             # gone between Noise message 2 and the end of the handshake: a
             # wrong password fails on the initiator, so this is the failure
             self._record_handshake_failure(client)
-        if client.admitted:
+        if reported:
             try:
                 self.callbacks.on_disconnect(client)
             except:
@@ -1962,9 +1976,8 @@ class HiveMindListenerProtocol:
                         if peer == client.peer]:
                 self._outstanding_queries.pop(qid, None)
         client.disconnect()
-        if not client.admitted:
+        if not reported:
             return
-        client.admitted = False
         context = {"source": client.peer}
         # The disconnect notification carries the same Layer-1 session the
         # bus saw for this connection: translated for non-admins, raw for
@@ -2779,7 +2792,7 @@ class HiveMindListenerProtocol:
 
     def _close_unfinished_handshake(self, client: HiveMindClientConnection):
         """Close a connection that is still not a client at its time limit."""
-        if client.admitted or client.disconnected:
+        if client.reported or client.disconnected:
             return
         LOG.warning(f"closing {client.peer}: its handshake was not complete "
                     f"after {self.handshake_timeout:g} seconds")
@@ -2791,7 +2804,9 @@ class HiveMindListenerProtocol:
     def _announce_client(self, client: HiveMindClientConnection):
         """Report a client to the plugins and on the agent bus. Its handshake is
         complete: an access key alone proves nothing."""
-        client.admitted = True
+        if client.disconnected:
+            return  # closed from another thread during the handshake
+        client.reported = True
         try:
             self.callbacks.on_connect(client)
         except:

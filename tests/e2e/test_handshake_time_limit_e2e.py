@@ -5,12 +5,14 @@ import os
 import struct
 import threading
 import time
+from unittest.mock import MagicMock, patch
 
 import pytest
 import websocket
 from hivemind_bus_client.client import HiveMessageBusClient
 from hivemind_bus_client.identity import NodeIdentity
 from hivemind_core.config import _DEFAULT
+from hivemind_core.protocol import HiveMindListenerProtocol
 from hivescope import TopologyBuilder
 from json_database import JsonStorage
 
@@ -113,5 +115,23 @@ def test_a_handshake_that_starts_too_late_is_not_a_failed_one(master):
             protocol.get_recent_rejections()] == ["handshake_timeout"]
 
 
-def test_the_default_limit():
-    assert _DEFAULT["handshake_timeout"] == 30
+@pytest.mark.parametrize("config, limit", [
+    ({}, 120), ({"handshake_timeout": 300}, 300), ({"handshake_timeout": 0}, 0)])
+def test_the_limit_comes_from_the_server_config(config, limit):
+    assert _DEFAULT["handshake_timeout"] == 120
+    with patch("hivemind_core.protocol.get_server_config", return_value=config):
+        protocol = HiveMindListenerProtocol(agent_protocol=MagicMock(), db=MagicMock())
+    assert protocol.handshake_timeout == limit
+
+
+def test_zero_sets_no_limit(master):
+    protocol = master.hm_protocol
+    protocol.handshake_timeout = 0
+    sock = _stranger(master)
+    assert _wait_for(lambda: master.network_protocol._clients)
+
+    time.sleep(2 * LIMIT)
+
+    assert len(master.network_protocol._clients) == 1
+    assert protocol.get_recent_rejections() == []
+    sock.close()

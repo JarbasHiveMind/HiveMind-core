@@ -71,7 +71,7 @@ To see the result, run `hivemind-core print-config`.
 | `handshake_failures_per_key` | `5` | failed handshakes for one access key, inside the window, that block that key; `0` turns the limit off |
 | `handshake_failures_per_ip` | `20` | failed handshakes from one source IP, inside the window, that block that IP; `0` turns the limit off |
 | `handshake_failure_window` | `60` | the length of the window for the two limits above, in seconds |
-| `handshake_timeout` | `30` | seconds that a connection has to complete its handshake; `0` sets no limit. See [Handshake time limit](#handshake-time-limit) |
+| `handshake_timeout` | `120` | seconds that a connection has to complete its handshake; `0` sets no limit. See [Handshake time limit](#handshake-time-limit) |
 
 The `HIVEMIND_DISABLE_PASSWORD_STRENGTH_CHECK=1` environment variable also turns off the check at the handshake. The check at `add-client` always applies.
 
@@ -85,7 +85,14 @@ The hub counts failed handshakes for each access key and for each source IP. Whe
 
 The server closes a connection that does not complete its handshake inside `handshake_timeout`, with close code 1013. The client can connect again. A closed connection of this kind does not count as a failed handshake, unless the server already sent its part of the Noise handshake.
 
-The first connection of a client includes the calculation of a key from the password. This takes seconds on a small board. A device that needs more time than the limit starts the calculation again at each attempt and never connects. Increase the limit for such a device, and for a transport that delivers messages slowly, such as one that reads a mailbox.
+The first connection of a client includes the calculation of a key from the password. The Python client deletes this key when the connection closes before the end of the handshake, and starts the calculation again at the next attempt. A device that needs more time than the limit therefore never connects.
+
+Set a longer limit in these cases:
+
+- The device needs more than 120 seconds for the key. The calculation uses 64 MiB of memory, so a slow board with little free memory is the most probable case.
+- The transport delivers messages slowly, such as one that reads a mailbox. The server sends its parameters, and two or three handshake messages follow, one after the other. The limit must cover the delay of all of them.
+
+Set `0` when the delay of the transport has no known limit. A connection with a valid access key and no password then stays open until the transport closes it.
 
 ### Transports
 

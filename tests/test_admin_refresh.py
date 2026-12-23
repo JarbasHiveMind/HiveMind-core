@@ -47,7 +47,7 @@ def _stamp(protocol, client):
 
 
 def test_revoked_admin_is_natted_at_next_message():
-    db_user = MagicMock(is_admin=True)
+    db_user = MagicMock(api_key="test-key", is_admin=True)
     db = MagicMock()
     db.get_client_by_api_key.return_value = db_user
     db.refresh.return_value = db_user
@@ -70,7 +70,7 @@ def test_revoked_admin_is_natted_at_next_message():
 
 
 def test_granted_admin_takes_effect_at_next_message():
-    db_user = MagicMock(is_admin=False)
+    db_user = MagicMock(api_key="test-key", is_admin=False)
     db = MagicMock()
     db.get_client_by_api_key.return_value = db_user
     db.refresh.return_value = db_user
@@ -99,7 +99,7 @@ def test_revoked_admin_loses_broadcast_at_next_message():
     connection's next message, because ``handle_message`` — the common
     dispatcher for every inbound message type — refreshes ``client.is_admin``
     from the DB before dispatching (HIVEMIND-BRIDGE-1 §4/§4.1)."""
-    db_user = MagicMock(is_admin=True)
+    db_user = MagicMock(api_key="test-key", is_admin=True)
     db = MagicMock()
     db.get_client_by_api_key.return_value = db_user
     db.refresh.return_value = db_user
@@ -137,7 +137,7 @@ def test_revoked_admin_is_natted_after_slow_transformer():
     post-transformer session-id re-stamp in handle_inject_agent_msg must see
     the fresh standing, not the dispatch-time ``client.is_admin`` snapshot
     taken before the chain ran."""
-    db_user = MagicMock(is_admin=True)
+    db_user = MagicMock(api_key="test-key", is_admin=True)
     db = MagicMock()
     db.get_client_by_api_key.return_value = db_user
     db.refresh.return_value = db_user
@@ -189,7 +189,7 @@ def test_revoked_can_escalate_is_denied_at_next_message():
     at the connection's next message, because ``handle_message`` -- the common
     dispatcher for every inbound message type -- refreshes ``client.can_escalate``
     from the DB before dispatching (HIVEMIND-BRIDGE-1 §4/§4.1)."""
-    db_user = MagicMock(is_admin=False, can_broadcast=False, can_propagate=False,
+    db_user = MagicMock(api_key="test-key", is_admin=False, can_broadcast=False, can_propagate=False,
                          can_escalate=True)
     db = MagicMock()
     db.get_client_by_api_key.return_value = db_user
@@ -225,7 +225,7 @@ def test_revoked_can_escalate_is_denied_at_next_message():
 
 def test_revoked_can_propagate_is_denied_at_next_message():
     """Same as above, for ``can_propagate`` / ``handle_propagate_message``."""
-    db_user = MagicMock(is_admin=False, can_broadcast=False, can_propagate=True,
+    db_user = MagicMock(api_key="test-key", is_admin=False, can_broadcast=False, can_propagate=True,
                          can_escalate=False)
     db = MagicMock()
     db.get_client_by_api_key.return_value = db_user
