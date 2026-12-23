@@ -16,7 +16,7 @@ Two fixes are covered:
   transport that fails for any other reason still logs its traceback;
 * on the first run, server.json enables only the transports that are
   installed. ``_DEFAULT`` is unchanged, and an existing server.json is never
-  rewritten.
+  rewritten. Only the server start saves the first-run file.
 """
 import json
 from unittest import mock
@@ -133,6 +133,7 @@ def _fresh_config(tmp_path, monkeypatch, installed):
 def test_first_run_enables_only_the_installed_transports(tmp_path, monkeypatch):
     cfg_mod = _fresh_config(tmp_path, monkeypatch, ["hivemind-websocket-plugin"])
 
+    cfg_mod.init_server_config()
     cfg = cfg_mod.get_server_config()
 
     assert list(cfg["network_protocol"]) == ["hivemind-websocket-plugin"]
@@ -177,14 +178,13 @@ def test_a_server_json_without_network_protocol_gets_the_first_run_transports(
     cfg_mod = _fresh_config(tmp_path, monkeypatch, ["hivemind-websocket-plugin"])
     path = _write_server_json(tmp_path, {"allow_unlisted": True,
                                          "agent_protocol": {"module": "hivemind-ovos-agent-plugin"}})
+    saved = path.read_bytes()
 
+    cfg_mod.init_server_config()
     cfg = cfg_mod.get_server_config()
 
     assert set(cfg["network_protocol"]) == {"hivemind-websocket-plugin"}
-    on_disk = json.loads(path.read_text())
-    assert set(on_disk["network_protocol"]) == {"hivemind-websocket-plugin"}
-    assert on_disk["allow_unlisted"] is True
-    assert on_disk["agent_protocol"] == {"module": "hivemind-ovos-agent-plugin"}
+    assert path.read_bytes() == saved
 
 
 def test_an_explicit_http_block_is_kept_when_http_is_not_installed(tmp_path, monkeypatch):
@@ -208,19 +208,18 @@ def test_a_null_network_protocol_falls_back_to_the_installed_transports(
     assert set(cfg["network_protocol"]) == {"hivemind-websocket-plugin"}
 
 
-def test_a_null_network_protocol_is_repaired_on_disk_and_logged_once(
+def test_a_null_network_protocol_is_kept_on_disk_and_reported_at_start(
         tmp_path, monkeypatch):
     cfg_mod = _fresh_config(tmp_path, monkeypatch, ["hivemind-websocket-plugin"])
-    path = _write_server_json(tmp_path, {"allow_unlisted": True, "network_protocol": None})
-    info = mock.MagicMock()
-    monkeypatch.setattr(cfg_mod.LOG, "info", info)
+    path = _write_server_json(tmp_path, {"network_protocol": None})
+    saved = path.read_bytes()
+    warning = mock.MagicMock()
+    monkeypatch.setattr(cfg_mod.LOG, "warning", warning)
 
-    for _ in range(4):
-        cfg = cfg_mod.get_server_config()
+    cfg_mod.init_server_config()
+    for _ in range(3):
+        cfg_mod.get_server_config()
 
-    assert set(cfg["network_protocol"]) == {"hivemind-websocket-plugin"}
-    on_disk = json.loads(path.read_text())
-    assert set(on_disk["network_protocol"]) == {"hivemind-websocket-plugin"}
-    assert on_disk["allow_unlisted"] is True
-    first_run = [c for c in info.call_args_list if "first run" in str(c)]
-    assert len(first_run) == 1
+    assert path.read_bytes() == saved
+    assert len([c for c in warning.call_args_list
+                if "network_protocol" in str(c)]) == 1
