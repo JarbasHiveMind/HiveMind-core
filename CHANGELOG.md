@@ -1,5 +1,13 @@
 # Changelog
 
+## [5.4.3a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.3a1) (2026-12-23)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.2a1...5.4.3a1)
+
+**Merged pull requests:**
+
+- fix: refuse a client whose pin is unreadable, pin only real keys [\#438](https://github.com/JarbasHiveMind/HiveMind-core/pull/438) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [5.4.2a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.2a1) (2026-12-23)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.1a1...5.4.2a1)
@@ -280,10 +288,6 @@
 ## [5.2.4a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.2.4a2) (2026-09-16)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.2.4a1...5.2.4a2)
-
-**Merged pull requests:**
-
-- add-client: --allow option and voice-satellite message-type defaults [\#330](https://github.com/JarbasHiveMind/HiveMind-core/pull/330) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
 
 ## [5.2.4a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.2.4a1) (2026-09-16)
 
