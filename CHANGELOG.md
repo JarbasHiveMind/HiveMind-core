@@ -1,5 +1,13 @@
 # Changelog
 
+## [5.4.5a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.5a1) (2026-12-23)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.4a1...5.4.5a1)
+
+**Merged pull requests:**
+
+- fix: a command fails when the database did not save its change [\#440](https://github.com/JarbasHiveMind/HiveMind-core/pull/440) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [5.4.4a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.4a1) (2026-12-23)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.3a1...5.4.4a1)
@@ -351,10 +359,6 @@
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.1.4a3...5.1.4a4)
 
-**Merged pull requests:**
-
-- docs: correct fifteen CRYPTO-1 citations that name the wrong section [\#335](https://github.com/JarbasHiveMind/HiveMind-core/pull/335) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
-
 ## [5.1.4a3](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.1.4a3) (2026-09-13)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.1.4a2...5.1.4a3)
@@ -362,10 +366,6 @@
 ## [5.1.4a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.1.4a2) (2026-09-13)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.1.4a1...5.1.4a2)
-
-**Merged pull requests:**
-
-- docs: pre-release install, several nodes on one machine, reset-noise-pin [\#334](https://github.com/JarbasHiveMind/HiveMind-core/pull/334) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
 
 ## [5.1.4a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.1.4a1) (2026-09-13)
 
