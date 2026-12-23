@@ -81,6 +81,12 @@ The rate limit is a defence against password guesses. The hub counts failed hand
 
 A value of `0` turns that limit off. The hub keeps the counts in memory, so a restart clears them.
 
+### Malformed messages
+
+After the handshake, a malformed message never closes the connection (HIVEMIND-MSG-1 §3). Only a malformed HELLO or HANDSHAKE does. The server drops the message, sends a reply and writes a log line.
+
+A connection gets `malformed_message_limit` replies (default `10`) in a window of `malformed_message_window` seconds (default `60`). The server drops the further malformed messages of that window without a reply. It then writes one log line with their number, when the next window starts or when the client disconnects. Correct messages from the same connection are handled as usual. A message that the server cannot read at all counts too, and gets a log line but no reply.
+
 ## Inbound gates
 
 Each frame from a connected client passes these gates in this order. A frame that fails a gate goes no further.
@@ -100,7 +106,7 @@ flowchart TD
 ```
 
 1. **Session and frame.** A frame that the hub cannot read before the Noise session exists, or a frame in clear text, closes the connection.
-2. **Payload shape.** The payload of a message, and of each message inside it, must have the shape that its type requires. A message that does not is dropped and gets a `hive.policy.denied` reply with code `malformed_payload`. The connection stays open.
+2. **Payload shape.** The payload of a message, and of each message inside it, must have the shape that its type requires. The same is true for the fields of the envelope that name peers and queries. A message that does not have this shape is dropped and gets a `hive.policy.denied` reply with code `malformed_payload`. The connection stays open. See [Malformed messages](#malformed-messages).
 3. **Wrapper permissions.** The hub reads the permissions of the client from the database again, at most 5 seconds old. BROADCAST needs `is_admin` and `can_broadcast`. PROPAGATE and CASCADE need `can_propagate`. ESCALATE and QUERY need `can_escalate`. A client that sends a wrapper without the permission is disconnected with close code 4003.
 4. **Session mapping.** The hub maps the session id of a non-admin client into a namespace of that connection, so one client cannot write to the session of another or to the `default` session. A HELLO session whose `session_id` is absent, empty or not a string keeps the session id of the connection, so only a HELLO that names `default` reaches it.
 5. **Policy chain.** `MessageTypeACLPolicy`, then `DefaultSessionPolicy`, then the configured policies. A deny gets a `hive.policy.denied` reply. [Policies and ACLs](policies.md) explains the chain.
