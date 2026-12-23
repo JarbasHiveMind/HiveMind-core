@@ -58,7 +58,7 @@ def _make_protocol(db_is_admin=True, **services):
     agent.get_bus.return_value = agent.bus
     agent.callbacks = MagicMock()
 
-    db_user = MagicMock()
+    db_user = MagicMock(api_key="test-key")
     db_user.skill_blacklist = []
     db_user.intent_blacklist = []
     db_user.message_blacklist = []

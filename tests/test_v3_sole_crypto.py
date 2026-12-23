@@ -21,7 +21,7 @@ def _make_protocol():
     agent = MagicMock()
     agent.bus = MagicMock()
     agent.callbacks = MagicMock()
-    db_user = MagicMock()
+    db_user = MagicMock(api_key="test-key")
     db_user.allowed_types = ["speak"]
     db_user.is_admin = True
     db = MagicMock()

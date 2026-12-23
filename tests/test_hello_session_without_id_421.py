@@ -97,7 +97,7 @@ def test_non_admin_layer1_id_follows_connection_id(deserialize_mode):
 def test_two_connections_of_one_identity_get_two_layer1_ids(deserialize_mode):
     protocol = _make_protocol()
     protocol.db.get_client_by_api_key.return_value = MagicMock(
-        client_id=7, is_admin=False)
+        api_key="test-key", client_id=7, is_admin=False)
     first = _make_client(protocol, session_id="conn-a")
     second = _make_client(protocol, session_id="conn-b")
     _hello(protocol, first, {"lang": "pt-PT"})

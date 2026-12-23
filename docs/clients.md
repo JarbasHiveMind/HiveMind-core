@@ -133,6 +133,8 @@ Without `--yes`, the command asks for confirmation.
 
 A connected client loses its connection too, with close code 1008 and the reason `invalid api key`. This occurs at its next message, or at its next keepalive on a transport that reports one, such as the websocket. The server can use a client row for 5 seconds before it reads it again, and it handles a keepalive at most once per `last_seen_update_interval`.
 
+The same occurs when the access key of a client changes in the database, for example in an admin panel, or when its id gets another client. The connection used the old key, so the server closes it. The client then cannot connect until it has the new key.
+
 ## Reference
 
 Each command that takes `NODE_ID` also accepts the access key. Without `NODE_ID`, the command asks for the client. Run `hivemind-core <command> --help` for the options of a command.

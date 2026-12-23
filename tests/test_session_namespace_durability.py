@@ -46,7 +46,7 @@ def _make_client(client_id, key="access-key", public_key="node-pubkey-A",
     # identity.public_key.
     proto.identity.public_key = public_key
     if db:
-        user = MagicMock()
+        user = MagicMock(api_key=key)
         user.client_id = client_id
         proto.db.get_client_by_api_key.return_value = user
         proto.db.refresh.return_value = user
