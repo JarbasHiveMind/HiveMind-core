@@ -1,5 +1,13 @@
 # Changelog
 
+## [5.4.15a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.15a1) (2026-12-23)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.14a3...5.4.15a1)
+
+**Merged pull requests:**
+
+- fix: a wrong envelope field drops the message, not the connection [\#474](https://github.com/JarbasHiveMind/HiveMind-core/pull/474) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [5.4.14a3](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.14a3) (2026-12-23)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.14a2...5.4.14a3)
@@ -366,10 +374,6 @@
 ## [5.3.0a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.0a1) (2026-09-18)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.2.8a1...5.3.0a1)
-
-**Merged pull requests:**
-
-- feat: give the listener a shutdown method that releases the PSK pool at once [\#364](https://github.com/JarbasHiveMind/HiveMind-core/pull/364) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
 
 ## [5.2.8a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.2.8a1) (2026-09-18)
 
