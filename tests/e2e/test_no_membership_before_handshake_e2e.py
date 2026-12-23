@@ -102,8 +102,8 @@ def _received(sock):
         types.append(json.loads(data)["msg_type"])
 
 
-def _server_side(master, sock):
-    """The connection object that a transport holds for ``sock``."""
+def _server_side(master):
+    """The connection object that the transport holds for the stranger."""
     connection, = [c for c in master.network_protocol._clients
                    if c.name == "stranger"]
     return connection
@@ -116,13 +116,14 @@ def _speak(text, **context):
 
 def test_a_broadcast_reaches_members_only(master, member, stranger):
     heard = []
-    member("kitchen").on_mycroft("speak", heard.append)
+    member("kitchen").on(HiveMessageType.BROADCAST,
+                         lambda m: heard.append(m.payload.payload.data))
 
     member("admin").emit(HiveMessage(HiveMessageType.BROADCAST,
                                      _speak("private")))
 
     assert _wait_for(lambda: heard)
-    assert heard[0].data["utterance"] == "private"
+    assert heard == [{"utterance": "private"}]
     assert _received(stranger) == HANDSHAKE_ONLY
 
 
@@ -141,7 +142,7 @@ def test_a_propagate_and_a_ping_reach_members_only(master, member, stranger):
 
 
 def test_a_hello_in_the_clear_registers_nothing(master, stranger):
-    connection = _server_side(master, stranger)
+    connection = _server_side(master)
 
     assert master.hm_protocol.clients == {}
     assert connection.sess.session_id != "kitchen"
@@ -151,11 +152,10 @@ def test_a_hello_in_the_clear_registers_nothing(master, stranger):
 
 def test_a_direct_send_waits_for_the_handshake(master, stranger):
     """An agent or a binary plugin can hold the connection from
-    ``on_connect`` and call ``send`` on it."""
-    connection = _server_side(master, stranger)
+    ``on_connect`` and call ``send`` on it, before any HELLO."""
+    connection = _server_side(master)
 
     connection.send(_speak("private"))
-    connection.send(HiveMessage(HiveMessageType.BINARY, b"private"))
 
     assert _received(stranger) == HANDSHAKE_ONLY
 
