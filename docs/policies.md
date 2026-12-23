@@ -7,7 +7,7 @@ verify: grep -q 'builtins = (MessageTypeACLPolicy, DefaultSessionPolicy)' hivemi
 see: plugins.md
 -->
 
-The policy chain decides, for each message from a client, if the hub sends it to the agent. This page shows how to read the chain, test a client against it and add a policy.
+The policy chain decides, for each message from a client, if the server sends it to the agent. This page shows how to read the chain, test a client against it and add a policy.
 
 ## Example
 
@@ -61,7 +61,7 @@ The message type ACL is a whitelist. A client can send only the types in its `al
 2. Remove a type: `hivemind-core blacklist-msg speak 1`.
 3. Test the result: `hivemind-core policy test <access key> <type>`.
 
-The hub compares the exact type name. OpenVoiceOS sends `ovos.utterance.handle`, and older clients send `recognizer_loop:utterance`. Grant both when you do not know the client version.
+The server compares the exact type name. OpenVoiceOS sends `ovos.utterance.handle`, and older clients send `recognizer_loop:utterance`. Grant both when you do not know the client version.
 
 ### Add a policy
 
@@ -95,7 +95,7 @@ The hub compares the exact type name. OpenVoiceOS sends `ovos.utterance.handle`,
 
 The policies run in order. The first deny stops the chain. A policy can also return mutations, which change or replace the message before the next policy runs. The agent gets the changed message. A replacement without a session drops the restrictions that an earlier policy wrote into the session, so a policy that replaces a message must copy the session into the replacement. Binary payloads pass the chain too, without mutations.
 
-The chain fails closed. When a policy raises an exception, the result is a deny with code `policy_error`. An entry with `"optional": true` is the exception: an error in its review goes to the log, and the chain continues. An entry that does not load stops the whole chain from building, also when it is optional. When the chain cannot be built from the configuration, the hub installs `DenyAllPolicy` after the two built-in policies. A type that is not in `allowed_types` still gets `acl_disallowed_type`. Each other message gets `policy_chain_unavailable`. The log says `failed to build policy chain; installing DenyAllPolicy fallback`.
+The chain fails closed. When a policy raises an exception, the result is a deny with code `policy_error`. An entry with `"optional": true` is the exception: an error in its review goes to the log, and the chain continues. An entry that does not load stops the whole chain from building, also when it is optional. When the chain cannot be built from the configuration, the server installs `DenyAllPolicy` after the two built-in policies. A type that is not in `allowed_types` still gets `acl_disallowed_type`. Each other message gets `policy_chain_unavailable`. The log says `failed to build policy chain; installing DenyAllPolicy fallback`.
 
 ### Entry keys
 

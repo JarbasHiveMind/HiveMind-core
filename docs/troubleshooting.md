@@ -1,13 +1,13 @@
 # Troubleshooting
 <!-- agent-hint
-covers: the hub log messages and client replies that operators meet, with the cause and the fix of each
+covers: the server log messages and client replies that operators meet, with the cause and the fix of each
 source: hivemind_core/protocol.py, hivemind_core/service.py, hivemind_core/config.py:ServerConfigError, hivemind_core/policy.py
 generated: no
 verify: for s in 'contradicts the pinned key' 'too many failed handshakes' 'requires protocol v3' 'No network protocols were loaded' 'is not valid JSON' 'installing DenyAllPolicy' 'could not generate a node public key'; do grep -rqF "$s" hivemind_core || exit 1; grep -v "^verify:" docs/troubleshooting.md | grep -qF "$s" || exit 1; done
 see: contributing.md
 -->
 
-This page lists the problems that operators meet most, with the log text or the reply that shows each one. The hub log is `~/.local/state/mycroft/hivemind.log`.
+This page lists the problems that operators meet most, with the log text or the reply that shows each one. The server log is `~/.local/state/mycroft/hivemind.log`.
 
 ## Example
 
@@ -46,9 +46,9 @@ The client has no message types. Grant them with `hivemind-core allow-msg ovos.u
 | `handshake not complete in time` | the client did not complete the handshake inside `handshake_timeout` | increase `handshake_timeout` when the log shows this for a slow device at each attempt; otherwise do nothing, the client connects again without help |
 | a slow device never connects on the websocket, and the log does not show `handshake not complete in time` | the device does not answer a ping while it calculates its key, so the keepalive closes the connection first | set longer values for `websocket_ping_interval` and `websocket_ping_timeout` on the server and on the client, see [Slow devices on the websocket](configuration.md#slow-devices-on-the-websocket) |
 | `this node requires protocol v3 (the Noise handshake)` | the client cannot do the Noise handshake, or it gave no password | upgrade the client library (`hivemind-bus-client`) |
-| `pattern/suite not offered` | the client picked a Noise pattern or suite that the hub did not offer | upgrade the client library |
+| `pattern/suite not offered` | the client picked a Noise pattern or suite that the server did not offer | upgrade the client library |
 
-A wrong password fails on the client side. The hub sees a client that closes the connection during the handshake, and counts a failed handshake. Compare the password on the client with the output of `hivemind-core export-clients`.
+A wrong password fails on the client side. The server sees a client that closes the connection during the handshake, and counts a failed handshake. Compare the password on the client with the output of `hivemind-core export-clients`.
 
 ### Messages
 
@@ -64,15 +64,15 @@ A wrong password fails on the client side. The hub sees a client that closes the
 
 | Log text or error | Cause | Fix |
 | :--- | :--- | :--- |
-| `... is not valid JSON ...` | `server.json` does not parse | fix the file, or remove it to start from the defaults; the hub does not change it |
+| `... is not valid JSON ...` | `server.json` does not parse | fix the file, or remove it to start from the defaults; the server does not change it |
 | `network transport '<name>' is enabled in server.json (network_protocol) but is not installed` | a transport in `network_protocol` is not installed | install the package that the message names, or remove the key |
 | `No network protocols were loaded. Exiting service.` | no transport started | install `hivemind-websocket-protocol`, or fix `network_protocol` |
-| `could not generate a node public key, continuing without one` | the hub has no node identity and cannot write one | the hub serves clients, but other nodes cannot map it or address it by INTERCOM; the traceback under the line names the identity file and the `hivemind-client set-identity` command that sets it |
+| `could not generate a node public key, continuing without one` | the server has no node identity and cannot write one | the server accepts clients, but other nodes cannot map it or address it by INTERCOM; the traceback under the line names the identity file and the `hivemind-client set-identity` command that sets it |
 | `policy.fail_open is no longer honoured` | `server.json` holds the key `policy.fail_open` | remove the key |
 
 ### Bus events
 
-The hub sends these messages on the agent bus. Use them to watch connections from an agent or a skill.
+The server sends these messages on the agent bus. Use them to watch connections from an agent or a skill.
 
 | Message | Data |
 | :--- | :--- |

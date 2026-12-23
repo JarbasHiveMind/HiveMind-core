@@ -1,5 +1,29 @@
 # Changelog
 
+## [5.4.18a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.18a1) (2026-12-23)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.17a1...5.4.18a1)
+
+**Fixed bugs:**
+
+- queued query answers can start out of order [\#486](https://github.com/JarbasHiveMind/HiveMind-core/issues/486)
+
+**Merged pull requests:**
+
+- fix: start queued query answers in arrival order [\#487](https://github.com/JarbasHiveMind/HiveMind-core/pull/487) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [5.4.17a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.17a1) (2026-12-23)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.16a1...5.4.17a1)
+
+**Fixed bugs:**
+
+- a revoked HTTP or MQTT client stays connected while it is idle [\#445](https://github.com/JarbasHiveMind/HiveMind-core/issues/445)
+
+**Merged pull requests:**
+
+- fix: close a revoked client that is idle, on every transport [\#484](https://github.com/JarbasHiveMind/HiveMind-core/pull/484) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [5.4.16a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.16a1) (2026-12-23)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.15a1...5.4.16a1)
@@ -251,17 +275,9 @@
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.11a1...5.3.12a1)
 
-**Merged pull requests:**
-
-- fix: a coded close reaches the transport in the shape the transport takes [\#370](https://github.com/JarbasHiveMind/HiveMind-core/pull/370) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
-
 ## [5.3.11a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.11a1) (2026-11-13)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.10a2...5.3.11a1)
-
-**Merged pull requests:**
-
-- fix: a Noise handshake abort names the exception that caused it [\#371](https://github.com/JarbasHiveMind/HiveMind-core/pull/371) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
 
 ## [5.3.10a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.10a2) (2026-11-13)
 
@@ -360,17 +376,9 @@
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.1a2...5.3.2a1)
 
-**Merged pull requests:**
-
-- fix: a duplicate HANDSHAKE frame drops the frame, not the session [\#372](https://github.com/JarbasHiveMind/HiveMind-core/pull/372) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
-
 ## [5.3.1a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.1a2) (2026-09-25)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.1a1...5.3.1a2)
-
-**Merged pull requests:**
-
-- test: the unauthenticated INTERCOM case uses a dict, as its name says [\#373](https://github.com/JarbasHiveMind/HiveMind-core/pull/373) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
 
 ## [5.3.1a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.1a1) (2026-09-23)
 
@@ -626,15 +634,15 @@
 
 ## [4.12.4a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.12.4a1) (2026-08-10)
 
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.12.2a1...4.12.4a1)
-
-## [4.12.2a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.12.2a1) (2026-08-10)
-
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.12.3a1...4.12.2a1)
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.12.3a1...4.12.4a1)
 
 ## [4.12.3a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.12.3a1) (2026-08-10)
 
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.12.1a1...4.12.3a1)
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.12.2a1...4.12.3a1)
+
+## [4.12.2a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.12.2a1) (2026-08-10)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.12.1a1...4.12.2a1)
 
 ## [4.12.1a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.12.1a1) (2026-08-10)
 
@@ -674,15 +682,15 @@
 
 ## [4.11.1a3](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.11.1a3) (2026-08-03)
 
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.11.1a2...4.11.1a3)
-
-## [4.11.1a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.11.1a2) (2026-08-03)
-
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.11.1a1...4.11.1a2)
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.11.1a1...4.11.1a3)
 
 ## [4.11.1a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.11.1a1) (2026-08-03)
 
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.11.0a1...4.11.1a1)
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.11.1a2...4.11.1a1)
+
+## [4.11.1a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.11.1a2) (2026-08-03)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.11.0a1...4.11.1a2)
 
 ## [4.11.0a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.11.0a1) (2026-08-03)
 

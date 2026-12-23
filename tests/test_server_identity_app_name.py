@@ -1,9 +1,9 @@
-"""The hub owns its identity file under ``hivemind/hivemind-core/``.
+"""The server owns its identity file under ``hivemind/hivemind-core/``.
 
 hivemind-bus-client refuses to create a private key beside the shared
 ``hivemind/_identity.json`` for an identity with no ``app_name``
-(HIVEMIND-CRYPTO-1 §2), so a hub with a bare ``NodeIdentity()`` starts with no
-node public key. A hub that already has a key in the shared file keeps it:
+(HIVEMIND-CRYPTO-1 §2), so a server with a bare ``NodeIdentity()`` starts with no
+node public key. A server that already has a key in the shared file keeps it:
 the Noise PSK salt and every client pin depend on it.
 """
 import json
@@ -20,7 +20,7 @@ def _service():
         return HiveMindService(db=MagicMock())
 
 
-def test_a_fresh_hub_gets_a_key_in_its_own_identity_file():
+def test_a_fresh_server_gets_a_key_in_its_own_identity_file():
     config = os.environ["XDG_CONFIG_HOME"]
     service = _service()
 
@@ -32,7 +32,7 @@ def test_a_fresh_hub_gets_a_key_in_its_own_identity_file():
     assert not os.path.exists(os.path.join(config, "hivemind", "_identity.json"))
 
 
-def test_a_hub_with_a_shared_key_keeps_it():
+def test_a_server_with_a_shared_key_keeps_it():
     config = os.environ["XDG_CONFIG_HOME"]
     shared_dir = os.path.join(config, "hivemind")
     os.makedirs(shared_dir)

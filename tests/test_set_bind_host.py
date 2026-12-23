@@ -142,7 +142,7 @@ def test_missing_transport_map_uses_defaults_without_backfilling(server_file, mo
     assert protocols["hivemind-websocket-plugin"]["port"] == 5678
 
 
-@pytest.mark.parametrize("comment", ["// hub for the garage, do not expose", "# keep private"])
+@pytest.mark.parametrize("comment", ["// server for the garage, do not expose", "# keep private"])
 def test_commented_minimal_config_warns_without_pinning_defaults(server_file, comment):
     server_file.write_text('{\n  ' + comment + '\n  "network_protocol": '
                            '{"hivemind-websocket-plugin": {"host": "0.0.0.0", "port": 5678}}\n}')
@@ -194,7 +194,7 @@ def test_updates_both_listeners_and_preserves_other_settings(server_file):
     result = invoke()
 
     assert result.exit_code == 0, result.output
-    assert "Restart the hub" in result.output
+    assert "Restart hivemind-core to apply it." in result.output
     expected = expected_config["network_protocol"]
     for name in ("hivemind-websocket-plugin", "hivemind-http-plugin"):
         expected[name]["host"] = "127.0.0.1"

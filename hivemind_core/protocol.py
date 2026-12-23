@@ -87,7 +87,7 @@ from poorman_handshake.asymmetric.utils import decrypt_RSA, load_RSA_key, verify
 from Cryptodome.PublicKey import RSA
 
 #: The utterance entry-point topic (OVOS-PIPELINE-1 §9.1) and the legacy name
-#: older satellites still send. The hub forwards the topic unchanged and treats
+#: older satellites still send. The server forwards the topic unchanged and treats
 #: both as an utterance for transformers and QUERY/CASCADE extraction.
 UTTERANCE_TOPICS = frozenset({"ovos.utterance.handle", "recognizer_loop:utterance"})
 
@@ -390,6 +390,46 @@ class HandshakeDeadlines:
                 self.expire(client)
             except Exception:
                 LOG.exception(f"can not close {client.peer} at its handshake limit")
+
+
+class RevokeCheck:
+    """Calls ``close_revoked_clients`` at an interval while a client is connected.
+
+    A client that sends nothing is not looked up by anything else, and only
+    the websocket reports a keepalive. One thread serves all clients.
+    """
+
+    def __init__(self, protocol: "HiveMindListenerProtocol"):
+        self.protocol = protocol
+        self._stop: Optional[threading.Event] = None  # of the running thread
+        self._lock = threading.Lock()
+
+    def start(self, interval: float) -> None:
+        with self._lock:
+            if self._stop is not None:
+                return
+            self._stop = threading.Event()
+            threading.Thread(target=self._run, args=(self._stop, interval),
+                             daemon=True, name="hivemind-revoke-check").start()
+
+    def stop(self) -> None:
+        with self._lock:
+            if self._stop is not None:
+                self._stop.set()
+                self._stop = None
+
+    def _run(self, stop: threading.Event, interval: float) -> None:
+        while not stop.wait(interval):
+            try:
+                self.protocol.close_revoked_clients()
+            except Exception:
+                # start() does nothing while this thread is registered, so an
+                # end here would stop the check until the server restarts
+                LOG.exception("the check for revoked clients failed")
+            with self._lock:  # a client that connects now starts a new thread
+                if self._stop is stop and not self.protocol.clients:
+                    self._stop = None
+                    return
 
 
 class UnencryptedMessageError(ValueError):
@@ -1012,36 +1052,65 @@ class CascadeCollector:
 class _DaemonWorkerPool:
     """Runs submitted jobs on daemon threads, at most ``workers`` at a time.
 
-    A job that waits for a worker blocks on a semaphore and is dropped, never
-    run, once the pool is shut down. The threads are daemons because a job can
-    wait on a backend stream that never ends, and such a job must not hold the
-    process open at exit, which the threads of a ``ThreadPoolExecutor`` do.
+    Jobs start in the order of ``submit``: a job that ends passes its slot to
+    the oldest waiting job, so a new job cannot take it first. A waiting job is
+    dropped, never run, once the pool is shut down. The threads are daemons
+    because a job can wait on a backend stream that never ends, and such a job
+    must not hold the process open at exit, which the threads of a
+    ``ThreadPoolExecutor`` do.
     """
 
     def __init__(self, workers: int, name: str):
-        self._slots = threading.Semaphore(workers)
+        self._free = workers
+        self._waiting: deque = deque()  # one event for each job, oldest first
         self._name = name
-        self._closed = threading.Event()
+        self._closed = False
+        self._lock = threading.Lock()
 
     def submit(self, fn: Callable[[], None]) -> None:
-        if self._closed.is_set():
-            raise RuntimeError("cannot schedule new jobs after shutdown")
-        threading.Thread(target=self._run, args=(fn,), name=self._name,
-                         daemon=True).start()
+        turn = threading.Event()
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("cannot schedule new jobs after shutdown")
+            if self._free:
+                self._free -= 1
+                turn.set()
+            else:
+                self._waiting.append(turn)
+        try:
+            threading.Thread(target=self._run, args=(fn, turn), name=self._name,
+                             daemon=True).start()
+        except RuntimeError:  # the system has no thread left
+            with self._lock:
+                waits = turn in self._waiting
+                if waits:
+                    self._waiting.remove(turn)
+            if not waits:
+                self._pass_slot()
+            raise
 
-    def _run(self, fn: Callable[[], None]) -> None:
-        with self._slots:
-            if not self._closed.is_set():
+    def _run(self, fn: Callable[[], None], turn: threading.Event) -> None:
+        turn.wait()
+        try:
+            if not self._closed:
                 fn()
+        finally:
+            self._pass_slot()
+
+    def _pass_slot(self) -> None:
+        with self._lock:
+            if self._waiting:
+                self._waiting.popleft().set()
+            else:
+                self._free += 1
 
     def shutdown(self, wait: bool = True, cancel_futures: bool = False) -> None:
         """Refuse new jobs and drop the ones still waiting for a worker.
-        Running jobs are not interrupted, and never waited for.
-
-        The extra release wakes one waiter. It sees the closed flag, drops its
-        job, and its own release wakes the next, in arrival order."""
-        self._closed.set()
-        self._slots.release()
+        Running jobs are not interrupted, and never waited for."""
+        with self._lock:
+            self._closed = True
+            while self._waiting:
+                self._waiting.popleft().set()
 
 
 @dataclass
@@ -1120,6 +1189,9 @@ class HiveMindListenerProtocol:
     handshake_timeout: float = field(default=0.0, init=False)
     _handshake_deadlines: Optional[HandshakeDeadlines] = field(
         default=None, init=False, repr=False)
+    # seconds between two checks for revoked clients; 0 makes no check
+    revoke_check_interval: float = field(default=0.0, init=False)
+    _revoke_check: Optional[RevokeCheck] = field(default=None, init=False, repr=False)
     # NODE-1 §4: set once a message from the upstream master has been refused
     # for crossing ``max_flood_hops`` on the way back down to satellites (see
     # ``_log_master_relay_ceiling_refusal``). There is exactly one upstream
@@ -1256,6 +1328,9 @@ class HiveMindListenerProtocol:
         cfg = get_server_config()
         self.handshake_timeout = _handshake_timeout(cfg)
         self._handshake_deadlines = HandshakeDeadlines(self._close_unfinished_handshake)
+        self.revoke_check_interval = _non_negative_float(
+            cfg.get("revoke_check_interval", 30), 30.0)
+        self._revoke_check = RevokeCheck(self)
         self.malformed_message_limit = _failure_limit(cfg, "malformed_message_limit", 10)
         self.malformed_message_window = _non_negative_float(
             cfg.get("malformed_message_window", 60), 60.0)
@@ -1775,7 +1850,7 @@ class HiveMindListenerProtocol:
 
         The idle release covers a running server: the pool goes away after
         each burst of derivations. A host that drops the listener itself, an
-        embedded hub, a test harness, an integration that unloads and
+        embedded server, a test harness, an integration that unloads and
         reloads, has nowhere to wait for that burst to end, and a derivation
         whose listener is gone has nobody to hand a key to. So this cancels
         the queued derivations, does not wait for the running ones (each
@@ -1789,10 +1864,14 @@ class HiveMindListenerProtocol:
         alone, the same as the idle release: it may carry the embedder's own
         work, and cancelling that is not this class's call.
 
+        The check for revoked clients stops, until the next client connects.
+
         The query workers are released too. Queued answers are dropped and
         running ones are left to finish on their daemon threads, so an answer
         stream that never ends does not hold the process open.
         """
+        if self._revoke_check is not None:
+            self._revoke_check.stop()
         with self._query_pool_lock:
             query_executor = self._query_executor
             self._query_executor = None
@@ -1998,6 +2077,15 @@ class HiveMindListenerProtocol:
             self.record_rejection(client, 1008, "access_key_changed")
         close_connection(client, 1008, "invalid api key")
         return True
+
+    def close_revoked_clients(self) -> None:
+        """Close each connected client whose access key was revoked or changed."""
+        for client in list(self.clients.values()):
+            try:
+                self._close_if_revoked(client, client.resolve_user(self.db, force=True))
+            except Exception:
+                # one bad row or transport must not hide the other clients
+                LOG.exception(f"can not check if {client.peer} was revoked")
 
     def update_last_seen(self, client: HiveMindClientConnection):
         """Track the time of the last client interaction. A transport calls
@@ -3072,6 +3160,8 @@ class HiveMindListenerProtocol:
             LOG.warning(f"peer id collision on '{other.peer}'; the new "
                         f"connection is now known as '{client.peer}'")
         self.clients[client.peer] = client
+        if 0 < self.revoke_check_interval < math.inf:
+            self._revoke_check.start(self.revoke_check_interval)
 
     def handle_bus_message(
             self, message: HiveMessage, client: HiveMindClientConnection
@@ -4427,7 +4517,7 @@ class HiveMindListenerProtocol:
         so it is not linkable across nodes. Using the durable identity rather
         than the per-connection ``conn_nonce`` is what keeps a session
         routable across a reconnect (a new connection reuses the same
-        namespace) and across a hub restart (the salt is the persistent node
+        namespace) and across a server restart (the salt is the persistent node
         identity).
         """
         return declared_id if is_admin else f"{client.session_namespace}:{declared_id}"

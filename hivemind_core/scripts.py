@@ -128,7 +128,7 @@ def listen():
 
 @hmcore_cmds.command(
     help="Save the local bind address for enabled HTTP and WebSocket listeners. "
-         "Restart the hub to apply it.",
+         "Restart hivemind-core to apply it.",
     name="set-bind-host",
 )
 @click.argument("host")
@@ -190,7 +190,7 @@ def set_bind_host(host, force):
             for name, settings in protocols.items()
         }
     click.echo(f"Saved bind address {host} for {', '.join(listeners)} "
-               f"in {cfg.path}. Restart the hub to apply it.")
+               f"in {cfg.path}. Restart hivemind-core to apply it.")
 
 
 @hmcore_cmds.command(
@@ -495,7 +495,7 @@ def allow_msg(args):
     grants several: with two or more arguments the last one MUST be a known
     client id or access key. If it is not, nothing is granted. This command
     writes permissions, so a mistyped target fails closed instead of falling
-    back to the prompt, which on a one-client hub picks that client without
+    back to the prompt, which on a one-client server picks that client without
     asking and would store the typo as a message type.
     """
     types = list(args)

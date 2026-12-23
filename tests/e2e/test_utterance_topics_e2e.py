@@ -1,4 +1,4 @@
-"""``ovos.utterance.handle`` (OVOS-PIPELINE-1 §9.1) through a real hub.
+"""``ovos.utterance.handle`` (OVOS-PIPELINE-1 §9.1) through a real server.
 
 A satellite sends the spec utterance topic over the real wire. On the inject
 path a cancelling transformer stops it, and on the QUERY path the utterance is
