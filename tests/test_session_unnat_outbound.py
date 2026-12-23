@@ -40,6 +40,10 @@ def _make_client(namespace, key="k", name="sat"):
         sess=Session(session_id="default"),
     )
     client.name = name
+    # an established Noise session that hands the plaintext to send_msg
+    client.noise_transport = MagicMock()
+    client.noise_transport.send_message.side_effect = (
+        lambda payload, raw_send, **_: raw_send(payload))
     # pin the namespace deterministically (per instance, so two clients in one
     # test keep distinct namespaces) instead of the db-derived derivation
     client.__class__ = type(

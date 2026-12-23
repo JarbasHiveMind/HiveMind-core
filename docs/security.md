@@ -53,7 +53,7 @@ The Noise handshake is the only key exchange. A connection that cannot do it get
 
 The client is the Noise initiator and picks one pattern and one suite from the offer. A pattern or a suite that the hub did not offer fails the handshake. The Noise prologue binds the HELLO and HANDSHAKE payloads, so a change to the offer on the wire fails the handshake. A wrong password gives a wrong PSK, and the handshake fails.
 
-After the handshake, the Noise cipher states encrypt each frame. A frame in clear text that is not HELLO or HANDSHAKE closes the connection. The `ssl` option of a transport adds TLS on the socket. TLS does not replace the Noise session, and the hub does not need it.
+After the handshake, the Noise cipher states encrypt each frame. A frame in clear text that is not HELLO or HANDSHAKE closes the connection. A connection becomes a member of the mesh with the HELLO that it sends inside the Noise session. Before that it receives only the HELLO and the HANDSHAKE of the server: no broadcast, no routed message and no reply. The server ignores a HELLO in clear text. The `ssl` option of a transport adds TLS on the socket. TLS does not replace the Noise session, and the hub does not need it.
 
 ### Static key pin
 

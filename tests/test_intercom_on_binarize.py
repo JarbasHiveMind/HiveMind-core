@@ -43,13 +43,6 @@ def _intercom():
 class TestIntercomTextOnBinarizeConnection(unittest.TestCase):
     """WIRE-1 §4.3: a codeless type stays text on a binary-framing link."""
 
-    def test_intercom_is_sent_as_text_when_binarize_negotiated(self):
-        client = _binarize_client()
-        client.send(_intercom())
-        payload, is_bin = client.send_msg.call_args[0]
-        assert is_bin is False
-        assert HiveMessage.deserialize(payload).msg_type == HiveMessageType.INTERCOM
-
     def test_intercom_is_sent_as_text_on_a_noise_binarize_connection(self):
         client = _binarize_client()
         client.noise_transport = MagicMock()
