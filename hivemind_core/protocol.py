@@ -10,6 +10,7 @@ import json
 import logging
 import math
 import os
+import re
 import threading
 import time
 import uuid
@@ -115,6 +116,29 @@ WRAPPER_TYPES = (HiveMessageType.PROPAGATE, HiveMessageType.BROADCAST,
 
 class IntercomPinUnavailable(RuntimeError):
     """The INTERCOM pin store could not be read or written; callers fail closed."""
+
+
+class NoisePinUnavailable(RuntimeError):
+    """The Noise pin of a client could not be read. That is not "no pin"."""
+
+
+#: The form in which released clients send their INTERCOM key. The bound is
+#: above an RSA key of 16384 bits.
+_PUBLIC_KEY_PEM = re.compile(
+    r"-----BEGIN PUBLIC KEY-----\r?\n[A-Za-z0-9+/=\r\n]{1,4096}"
+    r"-----END PUBLIC KEY-----[\r\n]*")
+
+
+def _is_public_key(value) -> bool:
+    """True when ``value`` is the PEM text of an RSA public key."""
+    if not isinstance(value, str) or not _PUBLIC_KEY_PEM.fullmatch(value):
+        return False
+    try:
+        RSA.import_key(value)
+    except (ValueError, IndexError, TypeError):
+        return False
+    return True
+
 
 class ProtocolVersion(IntEnum):
     ZERO = 0  # json only, no handshake, no binary
@@ -1778,7 +1802,12 @@ class HiveMindListenerProtocol:
         # framing only — a v3 session is encrypted by the Noise CipherStates
         # regardless (WIRE-1 §3).
         patterns = list(NOISE_PATTERNS)
-        if not self._get_pinned_client_noise_key(client):
+        try:
+            pinned = self._get_pinned_client_noise_key(client)
+        except NoisePinUnavailable as e:
+            self._refuse_without_noise_pin(client, e)
+            return
+        if not pinned:
             patterns = [p for p in patterns if p != NOISE_PATTERN_KK]
         payload = {
             # v3 clients read max_protocol_version from this payload to select the Noise handshake
@@ -2418,8 +2447,9 @@ class HiveMindListenerProtocol:
         if user is None or not isinstance(user.metadata, dict):
             return None
         pinned = user.metadata.get("intercom_pubkey")
-        if pinned:
-            self.trusted_pubkeys[client.key] = pinned
+        if not pinned:
+            return None
+        self.trusted_pubkeys[client.key] = pinned
         return pinned
 
     def _pin_intercom_key(self, client: HiveMindClientConnection, pubkey: str) -> None:
@@ -2448,16 +2478,34 @@ class HiveMindListenerProtocol:
         """Pinned Noise static public key for this client identity, if any.
 
         Pins live in the client database row's metadata (TOFU-then-pin,
-        CRYPTO-1 §3.5). Failures are treated as 'not pinned'.
+        CRYPTO-1 §3.5).
+
+        Raises NoisePinUnavailable when the row cannot be read. No row counts
+        as that too: the transport found one when it admitted this client,
+        and a backend can report a failed read as no row.
         """
         try:
             with self.db:
                 user = self.db.get_client_by_api_key(client.key)
-            if user is not None:
-                return (user.metadata or {}).get("noise_pubkey")
-        except Exception:
-            LOG.exception("failed to look up pinned noise key")
-        return None
+        except Exception as e:
+            raise NoisePinUnavailable(str(e)) from e
+        if user is None:
+            raise NoisePinUnavailable("the database has no row for this client")
+        return (user.metadata or {}).get("noise_pubkey")
+
+    def _refuse_without_noise_pin(self, client: HiveMindClientConnection,
+                                  error: NoisePinUnavailable) -> None:
+        """Close the connection because its pin is unknown.
+
+        The code is 1011 and not 1008: a client reads 1008 as a refused
+        identity and stops, and this client must try again.
+        """
+        LOG.error(f"refusing {client.peer}: cannot read its pinned Noise key: {error}")
+        client.noise_handshake = None
+        client.disconnected = True
+        client.noise_psk_pending = False
+        self.record_rejection(client, 1011, "internal_error")
+        close_connection(client, 1011, "client database unavailable")
 
     def _pin_client_noise_key(self, client: HiveMindClientConnection, pubkey: str) -> None:
         """Persist a client's Noise static public key against its identity."""
@@ -2570,7 +2618,11 @@ class HiveMindListenerProtocol:
                 self._abort_noise_handshake(
                     client, f"pattern/suite not offered: {pattern}/{suite}")
                 return
-            pinned = self._get_pinned_client_noise_key(client)
+            try:
+                pinned = self._get_pinned_client_noise_key(client)
+            except NoisePinUnavailable as e:
+                self._refuse_without_noise_pin(client, e)
+                return
             if pattern == NOISE_PATTERN_KK and not pinned:
                 self._abort_noise_handshake(client, "KKpsk0 without a pinned key")
                 return
@@ -2668,7 +2720,11 @@ class HiveMindListenerProtocol:
             return
 
         # TOFU-then-pin the node's static key (§3.5)
-        pinned = self._get_pinned_client_noise_key(client)
+        try:
+            pinned = self._get_pinned_client_noise_key(client)
+        except NoisePinUnavailable as e:
+            self._refuse_without_noise_pin(client, e)
+            return
         if pinned and transport.remote_static_key != pinned:
             self.record_rejection(client, 1008, "noise_pin_mismatch")
             # name the client by its row id, never by its access key. A warm
@@ -2744,8 +2800,12 @@ class HiveMindListenerProtocol:
                 return
         if "site_id" in payload:
             client.sess.site_id = client.site_id = payload["site_id"]
-        if "pubkey" in payload:
-            client.pub_key = payload["pubkey"]
+        pubkey = payload.get("pubkey")
+        if pubkey and not _is_public_key(pubkey):
+            LOG.warning(f"refusing the public key of {client.peer}: it is not "
+                        f"the PEM text of an RSA public key")
+        elif pubkey:
+            client.pub_key = pubkey
             LOG.debug(f"client sent public key")
             # TOFU pin: first pubkey seen for this access key becomes the
             # trust anchor for INTERCOM signature verification. A later HELLO
@@ -2766,7 +2826,8 @@ class HiveMindListenerProtocol:
                 LOG.warning(f"client {client.peer} presented a public key that "
                             f"does not match its pinned key; keeping the pin")
         else:
-            LOG.warning(f"client did NOT send public key")
+            # a client that does not use INTERCOM sends an empty string
+            LOG.debug("client did NOT send public key")
 
         LOG.debug(f"client site_id: {client.sess.site_id}")
         LOG.debug(f"client session_id: {client.sess.session_id}")
