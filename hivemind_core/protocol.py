@@ -1011,6 +1011,8 @@ class HiveMindListenerProtocol:
     max_flood_hops: int = field(default=0, init=False)
     # seconds that a connection has to complete its handshake; 0 sets no limit
     handshake_timeout: float = field(default=0.0, init=False)
+    _handshake_deadlines: Optional[HandshakeDeadlines] = field(
+        default=None, init=False, repr=False)
     # NODE-1 §4: set once a message from the upstream master has been refused
     # for crossing ``max_flood_hops`` on the way back down to satellites (see
     # ``_log_master_relay_ceiling_refusal``). There is exactly one upstream
