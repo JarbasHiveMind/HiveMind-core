@@ -1,5 +1,17 @@
 # Changelog
 
+## [5.4.17a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.17a1) (2026-12-23)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.16a1...5.4.17a1)
+
+**Fixed bugs:**
+
+- a revoked HTTP or MQTT client stays connected while it is idle [\#445](https://github.com/JarbasHiveMind/HiveMind-core/issues/445)
+
+**Merged pull requests:**
+
+- fix: close a revoked client that is idle, on every transport [\#484](https://github.com/JarbasHiveMind/HiveMind-core/pull/484) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [5.4.16a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.16a1) (2026-12-23)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.15a1...5.4.16a1)
@@ -251,17 +263,9 @@
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.11a1...5.3.12a1)
 
-**Merged pull requests:**
-
-- fix: a coded close reaches the transport in the shape the transport takes [\#370](https://github.com/JarbasHiveMind/HiveMind-core/pull/370) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
-
 ## [5.3.11a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.11a1) (2026-11-13)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.10a2...5.3.11a1)
-
-**Merged pull requests:**
-
-- fix: a Noise handshake abort names the exception that caused it [\#371](https://github.com/JarbasHiveMind/HiveMind-core/pull/371) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
 
 ## [5.3.10a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.10a2) (2026-11-13)
 
