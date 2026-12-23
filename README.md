@@ -11,7 +11,7 @@ HiveMind-core is the server of a [HiveMind](https://github.com/JarbasHiveMind) n
 
 ## Install
 
-Install the prerelease. The stable 4.0.0 does not start with the current `bitstring` library: each command fails with `ImportError: cannot import name 'BitStream'`.
+Install the prerelease. The stable 4.0.0 does not start with `bitstring` 5 or later: each command fails with `ImportError: cannot import name 'BitStream'`.
 
 ```bash
 uv venv
@@ -29,7 +29,7 @@ pip install --pre hivemind-core hivemind-persona-agent-plugin ovos-solver-failur
 
 ## Quickstart
 
-This quickstart uses the persona agent. It needs no account, no network service and no OpenVoiceOS. Its `ovos-solver-failure-plugin` answers each question with an error sentence, which shows that the full path works.
+This quickstart uses the persona agent. It needs no account, no network service and no OpenVoiceOS. Its `ovos-solver-failure-plugin` is a test solver, and its answer shows that the full path works.
 
 Set the agent. This command replaces an existing `server.json`:
 
@@ -63,7 +63,7 @@ hivemind-client --app kitchen set-identity --key ACCESS_KEY --password PASSWORD 
 hivemind-client --app kitchen terminal
 ```
 
-Type a question and press Enter. The answer comes after the next prompt:
+Type a question and press Enter. The solver answers each question with one of three fixed sentences: `404 brain not found`, `please install a brain before asking me questions` or `critical error, brain not available`. They are the test answers of this solver and no error of the server. The answer comes after the next prompt, for example:
 
 ```text
 == connected to HiveMind

@@ -17,11 +17,11 @@ Utterance:what time is it
 Utterance:>  critical error, brain not available
 ```
 
-A text client asked a question and the agent of the server answered. The answer comes after the next prompt.
+A text client asked a question and the agent of the server answered. The answer comes after the next prompt. The test solver of this page picks one of three sentences (step 7).
 
 ## Steps
 
-1. Make a virtual environment, activate it and install the packages. The server needs Python 3.11 or later. Install the prerelease. The stable 4.0.0 does not start with the current `bitstring` library: each command fails with `ImportError: cannot import name 'BitStream'`.
+1. Make a virtual environment, activate it and install the packages. The server needs Python 3.11 or later. Install the prerelease. The stable 4.0.0 does not start with `bitstring` 5 or later: each command fails with `ImportError: cannot import name 'BitStream'`.
 
    ```bash
    uv venv
@@ -39,7 +39,7 @@ A text client asked a question and the agent of the server answered. The answer 
 
    Activate the environment in each new terminal, or call the programs by path, for example `.venv/bin/hivemind-core`.
 
-2. Set the agent. The agent answers the messages of the clients. This step uses the persona agent with `ovos-solver-failure-plugin`, which needs no account and no network service. The solver answers each question with an error sentence, which shows that the full path works. For real answers, put another solver plugin in the persona: see [hivemind-persona-agent-plugin](https://github.com/JarbasHiveMind/hivemind-persona-agent-plugin). For OpenVoiceOS as the agent, skip this step and see [Use OpenVoiceOS as the agent](#use-openvoiceos-as-the-agent).
+2. Set the agent. The agent answers the messages of the clients. This step uses the persona agent with `ovos-solver-failure-plugin`, which needs no account and no network service. It is a test solver, and its answer shows that the full path works. For real answers, put another solver plugin in the persona: see [hivemind-persona-agent-plugin](https://github.com/JarbasHiveMind/hivemind-persona-agent-plugin). For OpenVoiceOS as the agent, skip this step and see [Use OpenVoiceOS as the agent](#use-openvoiceos-as-the-agent).
 
    The command replaces an existing `server.json`:
 
@@ -57,7 +57,7 @@ A text client asked a question and the agent of the server answered. The answer 
    EOF
    ```
 
-3. Add one client. The command prints the access key and the password. [Clients](clients.md) explains each field.
+3. Add one client. The command prints the access key and the password. [Clients](clients.md) explains each field. Some log lines, warnings about `mycroft.conf` included, come first. You can ignore them.
 
    ```bash
    hivemind-core add-client --name kitchen
@@ -102,14 +102,14 @@ A text client asked a question and the agent of the server answered. The answer 
    The server writes its log to the terminal and to `~/.local/state/mycroft/hivemind.log`. A start writes these lines, with others between them. Each line starts with the time and `HiveMind`.
 
    ```text
-   hivemind_core.service:on_started:208 - INFO - hivemind-core service started!
-   hivemind_core.service:run:468 - INFO - Agent protocol: PersonaAgentProtocol
-   ovos_persona.solvers:load_plugins:110 - INFO - loaded FailureChatEngine plugin: ovos-solver-failure-plugin
-   hivemind_core.service:run:475 - INFO - BinaryData protocol: BinaryDataHandlerProtocol
-   hivemind_core.policy:from_config:102 - INFO - loaded policy plugin: hivemind-ovos-agent-policy
-   hivemind_core.service:run:506 - INFO - Network protocol: HiveMindWebsocketProtocol
-   hivemind_core.service:on_ready:200 - INFO - hivemind-core service ready!
-   hivemind_websocket_protocol:start_listener:306 - INFO - ws listener started
+   hivemind_core.service:on_started - INFO - hivemind-core service started!
+   hivemind_core.service:run - INFO - Agent protocol: PersonaAgentProtocol
+   ovos_persona.solvers:load_plugins - INFO - loaded FailureChatEngine plugin: ovos-solver-failure-plugin
+   hivemind_core.service:run - INFO - BinaryData protocol: BinaryDataHandlerProtocol
+   hivemind_core.policy:from_config - INFO - loaded policy plugin: hivemind-ovos-agent-policy
+   hivemind_core.service:run - INFO - Network protocol: HiveMindWebsocketProtocol
+   hivemind_core.service:on_ready - INFO - hivemind-core service ready!
+   hivemind_websocket_protocol:start_listener - INFO - ws listener started
    ```
 
 6. Open a second terminal and activate the environment. Give the client its credentials. Put the values from step 3 in place of `ACCESS_KEY` and `PASSWORD`. `--app kitchen` gives this client its own identity file.
@@ -126,7 +126,7 @@ A text client asked a question and the agent of the server answered. The answer 
    == Identity successfully connected to HiveMind!
    ```
 
-7. Ask a question. Type it and press Enter. Press Ctrl+C to leave the client.
+7. Ask a question. Type it and press Enter. The solver answers each question with one of three fixed sentences: `404 brain not found`, `please install a brain before asking me questions` or `critical error, brain not available`. They are the test answers of this solver and no error of the server. Press Ctrl+C to leave the client.
 
    ```bash
    hivemind-client --app kitchen terminal
