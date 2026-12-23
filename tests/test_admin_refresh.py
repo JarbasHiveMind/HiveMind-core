@@ -50,6 +50,7 @@ def test_revoked_admin_is_natted_at_next_message():
     db_user = MagicMock(is_admin=True)
     db = MagicMock()
     db.get_client_by_api_key.return_value = db_user
+    db.refresh.return_value = db_user
 
     protocol = _make_protocol(db)
     client = _make_client(protocol, Session(session_id="default"), is_admin=True)
@@ -72,6 +73,7 @@ def test_granted_admin_takes_effect_at_next_message():
     db_user = MagicMock(is_admin=False)
     db = MagicMock()
     db.get_client_by_api_key.return_value = db_user
+    db.refresh.return_value = db_user
 
     protocol = _make_protocol(db)
     client = _make_client(protocol, Session(session_id="default"), is_admin=False)
@@ -100,6 +102,7 @@ def test_revoked_admin_loses_broadcast_at_next_message():
     db_user = MagicMock(is_admin=True)
     db = MagicMock()
     db.get_client_by_api_key.return_value = db_user
+    db.refresh.return_value = db_user
 
     protocol = _make_protocol(db)
     client = _make_client(protocol, Session(session_id="default"), is_admin=True)
@@ -137,6 +140,7 @@ def test_revoked_admin_is_natted_after_slow_transformer():
     db_user = MagicMock(is_admin=True)
     db = MagicMock()
     db.get_client_by_api_key.return_value = db_user
+    db.refresh.return_value = db_user
 
     protocol = _make_protocol(db)
     protocol.policy_chain = MagicMock()
@@ -189,6 +193,7 @@ def test_revoked_can_escalate_is_denied_at_next_message():
                          can_escalate=True)
     db = MagicMock()
     db.get_client_by_api_key.return_value = db_user
+    db.refresh.return_value = db_user
 
     protocol = _make_protocol(db)
     client = _make_client(protocol, Session(session_id="default"), is_admin=False)
@@ -224,6 +229,7 @@ def test_revoked_can_propagate_is_denied_at_next_message():
                          can_escalate=False)
     db = MagicMock()
     db.get_client_by_api_key.return_value = db_user
+    db.refresh.return_value = db_user
 
     protocol = _make_protocol(db)
     client = _make_client(protocol, Session(session_id="default"), is_admin=False)

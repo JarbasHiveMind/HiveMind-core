@@ -64,6 +64,7 @@ def _make_protocol():
 
     db = MagicMock()
     db.get_client_by_api_key.return_value = db_user
+    db.refresh.return_value = db_user
 
     return HiveMindListenerProtocol(agent_protocol=agent, db=db)
 
@@ -202,6 +203,7 @@ class TestIntercomSignatureVerification(unittest.TestCase):
 
         restarted = _make_protocol()
         restarted.db.get_client_by_api_key.return_value = db_user
+        restarted.db.refresh.return_value = db_user
         restarted.identity = self.proto.identity
         client = _make_client(restarted)
         client.is_admin = True
