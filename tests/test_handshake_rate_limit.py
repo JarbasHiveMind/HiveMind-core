@@ -37,6 +37,7 @@ class _Db:
         return False
 
     def get_client_by_api_key(self, key):
+        self.row.api_key = key
         return self.row
 
     def update_item(self, user):
