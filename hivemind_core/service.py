@@ -25,7 +25,8 @@ from hivemind_core.config import (get_server_config, init_server_config,
 from hivemind_core.database import ClientDatabase
 from hivemind_core.protocol import HiveMindListenerProtocol, ClientCallbacks
 from hivemind_plugin_manager import AgentProtocolFactory, NetworkProtocolFactory, BinaryDataHandlerProtocolFactory
-from hivemind_plugin_manager.protocols import BinaryDataHandlerProtocol
+from hivemind_plugin_manager.protocols import (BinaryDataHandlerProtocol,
+                                               NetworkProtocol)
 
 #: The package that provides each network transport hivemind-core enables by
 #: default. The entry point name is not the name a user installs.
@@ -242,6 +243,8 @@ class HiveMindService:
     #: seconds between attempts to build the agent protocol when its backend
     #: is unreachable
     agent_retry_delay: float = 5.0
+    #: seconds that the shutdown waits for all network protocols together
+    transport_stop_timeout: float = 5.0
 
     def __post_init__(self) -> None:
         self._presence = None
@@ -426,6 +429,7 @@ class HiveMindService:
         serve — but a node with every transport dead is in error, and must say
         so instead of looking healthy.
         """
+        self._stopping = False
         alive = len(protos)
         lock = threading.Lock()
 
@@ -438,7 +442,7 @@ class HiveMindService:
                               f"{type(network_protocol).__name__} stopped")
             with lock:
                 alive -= 1
-                dead = alive == 0
+                dead = alive == 0 and not self._stopping
             if dead:
                 LOG.error("Every network protocol has stopped, this node no "
                           "longer accepts clients")
@@ -450,8 +454,36 @@ class HiveMindService:
         # the node would end up READY with nothing listening
         self._status.set_ready()
 
-        for network_protocol in protos:
-            create_daemon(run, (network_protocol,))
+        self._transports = [(protocol, create_daemon(run, (protocol,)))
+                            for protocol in protos]
+
+    def _stop_transports(self) -> None:
+        """Call ``stop()`` of each network protocol and wait until its
+        ``run()`` returns, at most ``transport_stop_timeout`` seconds for all.
+
+        A protocol without a ``stop()`` of its own keeps its thread, so there
+        is nothing to wait for.
+        """
+        self._stopping = True
+
+        def stop(network_protocol, thread):
+            try:
+                network_protocol.stop()
+            except Exception:
+                LOG.exception(f"{type(network_protocol).__name__}.stop() failed")
+            else:
+                thread.join()
+
+        # on threads, so that one stop() that hangs does not delay the others
+        stopping = [(protocol, create_daemon(stop, (protocol, thread)))
+                    for protocol, thread in self._transports
+                    if type(protocol).stop is not NetworkProtocol.stop]
+        deadline = time.monotonic() + self.transport_stop_timeout
+        for protocol, thread in stopping:
+            thread.join(max(0.0, deadline - time.monotonic()))
+            if thread.is_alive():
+                LOG.warning(f"{type(protocol).__name__} did not stop in "
+                            f"{self.transport_stop_timeout} seconds")
 
     def _stop_upstream(self) -> None:
         if self._upstream is not None:
@@ -536,8 +568,9 @@ class HiveMindService:
             # there is nothing to protect, so the first one is raised.
             unwinding = sys.exc_info()[0] is not None
             failures = []
-            for action in (self._stop_presence, self._stop_upstream,
-                           hm_protocol.shutdown, self._status.set_stopping):
+            for action in (self._stop_presence, self._stop_transports,
+                           self._stop_upstream, hm_protocol.shutdown,
+                           self._status.set_stopping):
                 try:
                     action()
                 except Exception as error:  # noqa: BLE001 - see above

@@ -12,6 +12,7 @@ from unittest import mock
 
 import pytest
 
+from hivemind_plugin_manager.protocols import NetworkProtocol
 from hivemind_core.service import HiveMindService
 
 
@@ -63,7 +64,7 @@ class TestAgentBackendUnavailableAtBoot:
         monkeypatch.setattr("hivemind_core.service.get_server_config",
                             lambda: {"network_protocol": {"websocket": {}}})
         monkeypatch.setattr("hivemind_core.service.NetworkProtocolFactory."
-                            "get_class", lambda name: type("Listener", (), {
+                            "get_class", lambda name: type("Listener", (NetworkProtocol,), {
                                 "__init__": lambda self, **kw: None,
                                 "run": listener.run}))
         monkeypatch.setattr("hivemind_core.service.create_daemon",
