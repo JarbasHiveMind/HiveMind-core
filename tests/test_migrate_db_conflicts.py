@@ -2,7 +2,8 @@
 import pytest
 from click.testing import CliRunner
 from hivemind_core.database import ClientDatabase
-from hivemind_core.scripts import migrate_db
+from hivemind_core.scripts import delete_client, migrate_db
+from hivemind_plugin_manager.database import Client
 
 SQLITE = "hivemind-sqlite-db-plugin"
 JSON = "hivemind-json-db-plugin"
@@ -40,7 +41,7 @@ def test_a_conflict_writes_nothing_and_names_the_ids(source, target):
     result = _migrate(source, target)
 
     assert result.exit_code == 1
-    assert "ids: [1]." in result.output
+    assert "another access key under each of these ids: [1]." in result.output
     assert "--replace" in result.output
     assert _stored(target) == {1: ("bedroom", "B1"), 2: ("office", "K2")}
 
@@ -79,3 +80,84 @@ def test_a_client_that_was_revoked_in_the_target_stays_revoked(source, target):
 
     assert result.exit_code == 1
     assert _stored(target)[1][1] == "revoked"
+
+
+@both_ways
+def test_a_second_run_keeps_what_changed_in_the_target(source, target):
+    _add(source, ("kitchen", "K1"), ("office", "K2"))
+    assert _migrate(source, target).exit_code == 0
+    with _open(target) as db:
+        client = db.get_client_by_api_key("K1")
+        client.can_propagate = False
+        client.password = "a-newer-password-7281"
+        assert db.update_item(client)
+    _add(source, ("garage", "K3"))
+
+    result = _migrate(source, target)
+
+    assert result.exit_code == 0, result.output
+    client = _open(target).get_client_by_api_key("K1")
+    assert (client.can_propagate, client.password) == (
+        False, "a-newer-password-7281")
+    assert "Migrated 1 client(s)" in result.output  # garage
+    assert (f"Client 1 keeps the values of {target} for: password, "
+            f"can_propagate.") in result.output
+    assert "Client 2" not in result.output  # equal in both
+    assert _stored(target)[3] == ("garage", "K3")
+
+    result = _migrate(source, target, "--replace")
+
+    client = _open(target).get_client_by_api_key("K1")
+    assert (client.can_propagate, client.password) == (True, "password-of-kitchen")
+    assert "Replaced in client 1: password, can_propagate" in result.output
+
+
+@both_ways
+def test_an_access_key_does_not_get_a_second_id(source, target):
+    _add(source, ("kitchen", "K1"), ("office", "K2"))
+    _add(target, ("kitchen", "K1"), ("bedroom", "B1"), ("office", "K2"))
+    before = _stored(target)
+
+    result = _migrate(source, target)
+
+    assert result.exit_code == 1
+    assert "under each of these ids: [2]." in result.output
+    assert "under each of these other ids: [3]." in result.output
+    assert _stored(target) == before
+
+    result = _migrate(source, target, "--replace")
+
+    assert result.exit_code == 0, result.output
+    assert _stored(target) == {
+        1: ("kitchen", "K1"), 2: ("office", "K2"), 3: ("", "revoked")}
+    assert _open(target).get_client_by_api_key("K2").client_id == 2
+
+
+@both_ways
+def test_a_source_with_one_key_under_two_ids_is_refused(source, target):
+    _add(source, ("kitchen", "K1"))
+    with _open(source) as db:
+        assert db.db.add_item(Client(2, "K1", name="copy"))
+
+    result = _migrate(source, target, "--replace")
+
+    assert result.exit_code == 1
+    assert "under the ids 1 and 2" in result.output
+    assert _stored(target) == {}
+
+
+@pytest.mark.parametrize("module", [SQLITE, JSON])
+def test_delete_client_revokes_every_row_with_the_access_key(module, monkeypatch):
+    _add(module, ("kitchen", "K1"), ("office", "K2"))
+    with _open(module) as db:
+        assert db.db.add_item(Client(3, "K1", name="copy"))
+    monkeypatch.setattr("hivemind_core.scripts.ClientDatabase",
+                        lambda: _open(module))
+
+    result = CliRunner().invoke(delete_client, ["1", "--yes"])
+
+    assert result.exit_code == 0, result.output
+    assert "the same access key: [3]" in result.output
+    assert _open(module).get_client_by_api_key("K1") is None
+    assert _stored(module) == {
+        1: ("", "revoked"), 2: ("office", "K2"), 3: ("", "revoked")}

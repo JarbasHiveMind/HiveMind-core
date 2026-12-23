@@ -129,7 +129,7 @@ Access Key: 0123456789abcdef0123456789abcdef
 Password: correct-horse-battery-staple-91
 ```
 
-Without `--yes`, the command asks for confirmation.
+Without `--yes`, the command asks for confirmation. When more than one id has the same access key, the command revokes all of them and prints the other ids.
 
 A connected client loses its connection too, with close code 1008 and the reason `invalid api key`. This occurs at its next message, or at its next keepalive on a transport that reports one, such as the websocket. The server can use a client row for 5 seconds before it reads it again, and it handles a keepalive at most once per `last_seen_update_interval`.
 
@@ -157,7 +157,7 @@ Each command that takes `NODE_ID` also accepts the access key. Without `NODE_ID`
 | `set-metadata NODE_ID` | set client metadata: `--metadata JSON`, `--key K --value V`, or `--unset K` |
 | `reset-noise-pin NODE_ID` | forget the pinned Noise static key of a client |
 | `derive-psk --password P --node-id ID` | print the Noise pre-shared key for a device that cannot run argon2id |
-| `migrate-db --from MODULE --to MODULE [--replace]` | copy all clients to another database backend; the source stays as it is. The command stops and writes nothing when the target holds another client with the same id. With `--replace`, it replaces that client |
+| `migrate-db --from MODULE --to MODULE [--replace]` | copy all clients to another database backend; the source stays as it is. A client that the target already holds keeps the values of the target, and the command prints the names of the fields that differ. The command stops and writes nothing when the target holds another access key under the same id, or the same access key under another id. With `--replace`, the values of the source replace the values of the target, and the target keeps each access key under one id only |
 | `policy list`, `policy test KEY TYPE` | show the policy chain, or test one message type for one client |
 | `print-config` | print the configuration |
 | `listen` | start the hub |

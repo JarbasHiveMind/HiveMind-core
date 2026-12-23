@@ -4,6 +4,7 @@
 import ipaddress
 import os
 import socket
+from dataclasses import fields
 from typing import Optional
 
 import click
@@ -17,6 +18,7 @@ from hivemind_plugin_manager.database import Client
 from hivemind_core.database import ClientDatabase
 from hivemind_core.service import HiveMindService
 from hivemind_core.config import edit_server_config, get_server_config
+from hivemind_core.protocol import REVOKED_API_KEY
 
 
 def parse_client_metadata(metadata):
@@ -426,9 +428,14 @@ def delete_client(node_id, yes):
                 "This permanently revokes its credentials."):
             print("Aborted.")
             return
+        others = [c.client_id for c in db if c.api_key == client.api_key
+                  and c.client_id != client.client_id
+                  and c.api_key != REVOKED_API_KEY]
         save(db, db.delete_client(client.api_key))
         print("Revoked credentials!\n")
         print("Node ID:", client.client_id)
+        if others:
+            print("Also revoked, with the same access key:", others)
         print("Friendly Name:", client.name)
         print("Access Key:", client.api_key)
         print("Password:", client.password)
@@ -755,11 +762,15 @@ def set_metadata(node_id, metadata, key, value, unset):
 @click.option("--to", "to_module", default="hivemind-sqlite-db-plugin",
               show_default=True, help="Target database backend module.")
 @click.option("--replace", is_flag=True,
-              help="Replace the clients of the target that have the id of "
-                   "another client in the source.")
+              help="Let the source win: replace the clients of the target that "
+                   "differ from the source.")
 def migrate_db(from_module, to_module, replace):
     """Migrate the client store between backends, preserving each record's
-    api_key, password hash, allowed_types, and metadata."""
+    api_key, password hash, allowed_types, and metadata.
+
+    A client that the target already holds keeps the values of the target,
+    unless --replace is given: a permission or a password can have changed
+    there since an earlier run."""
     if from_module == to_module:
         click.echo("--from and --to are the same backend; nothing to do.", err=True)
         raise click.Abort()
@@ -767,15 +778,54 @@ def migrate_db(from_module, to_module, replace):
     src = ClientDatabase(config={"module": from_module, from_module: cfg})
     dst = ClientDatabase(config={"module": to_module, to_module: cfg})
     clients = list(src)
-    held = {c.client_id: c.api_key for c in dst}
-    conflicts = [c.client_id for c in clients
-                 if held.get(c.client_id, c.api_key) != c.api_key]
-    if conflicts and not replace:
-        raise click.ClickException(
-            f"{to_module} already holds another client with each of these ids: "
-            f"{conflicts}. Nothing was migrated. To replace these clients, "
-            f"repeat the command with --replace.")
+    held = {c.client_id: c for c in dst}
+
+    id_of_key = {}
     for client in clients:
+        first = id_of_key.setdefault(client.api_key, client.client_id)
+        if first != client.client_id and client.api_key != REVOKED_API_KEY:
+            raise click.ClickException(
+                f"{from_module} holds the same access key under the ids "
+                f"{first} and {client.client_id}. Nothing was migrated. Remove "
+                f"both with delete-client, then add the client again with "
+                f"add-client --access-key.")
+    id_of_key.pop(REVOKED_API_KEY, None)
+
+    other_key = [c.client_id for c in clients if c.client_id in held
+                 and held[c.client_id].api_key != c.api_key]
+    other_id = [i for i, c in held.items() if id_of_key.get(c.api_key, i) != i]
+    if (other_key or other_id) and not replace:
+        reasons = []
+        if other_key:
+            reasons.append(f"{to_module} already holds another access key "
+                           f"under each of these ids: {other_key}.")
+        if other_id:
+            reasons.append(f"{to_module} already holds an access key of "
+                           f"{from_module} under each of these other ids: "
+                           f"{other_id}.")
+        raise click.ClickException(
+            f"{' '.join(reasons)} Nothing was migrated. To replace these "
+            f"clients, repeat the command with --replace.")
+
+    # client id -> names of the fields that differ, for one and the same client
+    changed = {}
+    for client in clients:
+        mine = held.get(client.client_id)
+        if mine is None or client.client_id in other_key:
+            continue
+        names = [f.name for f in fields(Client)
+                 if getattr(mine, f.name) != getattr(client, f.name)]
+        if names:
+            changed[client.client_id] = names
+
+    for client_id in other_id:
+        if not dst.db.delete_item(held[client_id]):
+            raise click.ClickException(
+                f"{to_module} did not revoke client {client_id}; "
+                f"the migration is not complete.")
+    written = [c for c in clients
+               if replace or c.client_id not in held]
+    for client in written:
         if not dst.db.add_item(client):
             raise click.ClickException(
                 f"{to_module} refused client {client.client_id}; "
@@ -792,10 +842,19 @@ def migrate_db(from_module, to_module, replace):
         raise click.ClickException(
             f"{to_module} does not hold {len(missing)} of {len(clients)} "
             f"client(s) after the write: {missing}")
-    migrated = len(clients)
-    print(f"Migrated {migrated} client(s) from {from_module} to {to_module}.")
-    if conflicts:
-        print(f"Replaced the client(s) of {to_module} with these ids: {conflicts}")
+    print(f"Migrated {len(written)} client(s) from {from_module} to {to_module}.")
+    if other_key:
+        print(f"Replaced the client(s) of {to_module} with these ids: {other_key}")
+    revoked = [i for i in other_id if i not in id_of_key.values()]
+    if revoked:
+        print(f"Revoked these ids of {to_module}, their access key has another "
+              f"id in {from_module}: {revoked}")
+    for client_id, names in changed.items():
+        if replace:
+            print(f"Replaced in client {client_id}: {', '.join(names)}")
+        else:
+            print(f"Client {client_id} keeps the values of {to_module} for: "
+                  f"{', '.join(names)}. To replace them, use --replace.")
 
 
 @hmcore_cmds.group(name="policy", help="Inspect the policy admission chain.")
