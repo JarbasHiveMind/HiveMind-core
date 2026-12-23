@@ -49,6 +49,7 @@ def _make_client(client_id, key="access-key", public_key="node-pubkey-A",
         user = MagicMock()
         user.client_id = client_id
         proto.db.get_client_by_api_key.return_value = user
+        proto.db.refresh.return_value = user
     else:
         # unauthenticated/edge: no reachable DB -> fallback to conn_nonce
         proto.db = None

@@ -6,6 +6,8 @@ ESCALATE and BROADCAST. The tests use the released database plugins, and the
 revoke goes through a second ``ClientDatabase``, as ``delete-client`` does in
 its own process.
 """
+import copy
+
 import pytest
 from hivemind_bus_client.message import HiveMessage, HiveMessageType
 from hivemind_core.database import ClientDatabase
@@ -129,17 +131,12 @@ def test_an_idle_revoked_client_is_closed_at_its_keepalive(mesh):
     assert _row(SQLITE).api_key == "revoked"
 
 
-@pytest.mark.parametrize("module", [SQLITE, JSON])
-@pytest.mark.parametrize("write", ["psk", "noise pin", "intercom pin", "last seen"])
-def test_no_write_of_the_server_undoes_a_revoke(mesh, module, write):
-    """The connection holds a row that it read before the revoke."""
-    m = mesh(module).start()
-    protocol, connection = m.master.hm_protocol, m.connection
-    protocol.last_seen_update_interval = 0
-    key = connection.key
-    assert connection.resolve_user(protocol.db).api_key == key
-    _revoke(module, key)
+WRITES = ["psk", "noise pin", "intercom pin", "last seen"]
 
+
+def _write(m, write):
+    """One of the writes of the server to the row of a client."""
+    protocol, connection = m.master.hm_protocol, m.connection
     if write == "psk":
         password = connection.pswd_handshake.password
         protocol._persist_noise_psk(
@@ -154,10 +151,41 @@ def test_no_write_of_the_server_undoes_a_revoke(mesh, module, write):
     else:
         protocol.update_last_seen(connection)
 
+
+@pytest.mark.parametrize("module", [SQLITE, JSON])
+@pytest.mark.parametrize("write", WRITES)
+def test_no_write_of_the_server_undoes_a_revoke(mesh, module, write):
+    """The connection holds a row that it read before the revoke."""
+    m = mesh(module).start()
+    protocol, connection = m.master.hm_protocol, m.connection
+    protocol.last_seen_update_interval = 0
+    key = connection.key
+    assert connection.resolve_user(protocol.db).api_key == key
+    _revoke(module, key)
+
+    _write(m, write)
+
     row = _row(module)
     assert row.api_key == "revoked"
     assert not row.password
     assert Database(module).get_client_by_api_key(key) is None
+
+
+@pytest.mark.parametrize("write", WRITES)
+def test_no_write_uses_a_stale_lookup_by_access_key(mesh, monkeypatch, write):
+    """A backend can cache its lookup by access key, as the Redis plugin does,
+    and answer it with the row from before the revoke."""
+    m = mesh().start()
+    protocol, key = m.master.hm_protocol, m.connection.key
+    protocol.last_seen_update_interval = 0
+    before = protocol.db.get_client_by_api_key(key)
+    monkeypatch.setattr(protocol.db.db, "get_client_by_api_key",
+                        lambda _: copy.deepcopy(before))
+    _revoke(SQLITE, key)
+
+    _write(m, write)
+
+    assert _row(SQLITE).api_key == "revoked"
 
 
 def test_a_revoke_during_the_handshake_stays(mesh, monkeypatch):
