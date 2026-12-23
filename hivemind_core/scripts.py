@@ -754,7 +754,10 @@ def set_metadata(node_id, metadata, key, value, unset):
               show_default=True, help="Source database backend module.")
 @click.option("--to", "to_module", default="hivemind-sqlite-db-plugin",
               show_default=True, help="Target database backend module.")
-def migrate_db(from_module, to_module):
+@click.option("--replace", is_flag=True,
+              help="Replace the clients of the target that have the id of "
+                   "another client in the source.")
+def migrate_db(from_module, to_module, replace):
     """Migrate the client store between backends, preserving each record's
     api_key, password hash, allowed_types, and metadata."""
     if from_module == to_module:
@@ -764,6 +767,14 @@ def migrate_db(from_module, to_module):
     src = ClientDatabase(config={"module": from_module, from_module: cfg})
     dst = ClientDatabase(config={"module": to_module, to_module: cfg})
     clients = list(src)
+    held = {c.client_id: c.api_key for c in dst}
+    conflicts = [c.client_id for c in clients
+                 if held.get(c.client_id, c.api_key) != c.api_key]
+    if conflicts and not replace:
+        raise click.ClickException(
+            f"{to_module} already holds another client with each of these ids: "
+            f"{conflicts}. Nothing was migrated. To replace these clients, "
+            f"repeat the command with --replace.")
     for client in clients:
         if not dst.db.add_item(client):
             raise click.ClickException(
@@ -783,6 +794,8 @@ def migrate_db(from_module, to_module):
             f"client(s) after the write: {missing}")
     migrated = len(clients)
     print(f"Migrated {migrated} client(s) from {from_module} to {to_module}.")
+    if conflicts:
+        print(f"Replaced the client(s) of {to_module} with these ids: {conflicts}")
 
 
 @hmcore_cmds.group(name="policy", help="Inspect the policy admission chain.")
