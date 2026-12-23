@@ -1,5 +1,13 @@
 # Changelog
 
+## [5.4.14a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.14a2) (2026-12-23)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.14a1...5.4.14a2)
+
+**Merged pull requests:**
+
+- test: build the malformed route without the client constructor [\#475](https://github.com/JarbasHiveMind/HiveMind-core/pull/475) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [5.4.14a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.14a1) (2026-12-23)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.13a1...5.4.14a1)
@@ -366,10 +374,6 @@
 ## [5.2.7a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.2.7a1) (2026-09-17)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.2.6a1...5.2.7a1)
-
-**Merged pull requests:**
-
-- fix: store each allowed type once so one blacklist-msg revokes it [\#361](https://github.com/JarbasHiveMind/HiveMind-core/pull/361) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
 
 ## [5.2.6a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.2.6a1) (2026-09-17)
 
