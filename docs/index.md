@@ -7,7 +7,7 @@ verify: diff <(ls docs/*.md | grep -v index.md | xargs -n1 basename | sort) <(gr
 see: ../README.md
 -->
 
-HiveMind-core is the hub of a HiveMind network: it authenticates satellites with a Noise handshake, checks each message against a policy chain, and passes the messages to an agent such as OpenVoiceOS.
+HiveMind-core is the server of a HiveMind network: it authenticates satellites with a Noise handshake, checks each message against a policy chain, and passes the messages to an agent such as OpenVoiceOS.
 
 ```mermaid
 flowchart LR
@@ -22,19 +22,13 @@ flowchart LR
 
 ## Quickstart
 
-```bash
-uv pip install --prerelease=allow hivemind-core
-hivemind-core add-client --name kitchen --allow ovos.utterance.handle --allow recognizer_loop:utterance
-hivemind-core listen
-```
-
-`add-client` prints the access key and the password for the satellite. `listen` starts the hub on the WebSocket port 5678. [Install and run a hub](install-and-run.md) shows the output of each step.
+Install a prerelease in a virtual environment, set an agent, add a client, start the server and ask a question with a text client. [Install and run a server](install-and-run.md) gives each command and its output.
 
 ## Pages
 
 | Page | What you get there |
 | :--- | :--- |
-| [Install and run a hub](install-and-run.md) | install, first client, start the hub, the files that it writes |
+| [Install and run a server](install-and-run.md) | install, agent, first client, first answer, the files that the server writes |
 | [Add and manage clients](clients.md) | the `hivemind-core` CLI: add, list, permissions, reset the Noise pin, remove |
 | [Configuration reference](configuration.md) | each key of `server.json` with its default |
 | [Security model](security.md) | access keys, the Noise handshake, the key pin, the rate limit, the inbound gates |
