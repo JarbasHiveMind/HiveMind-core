@@ -1,5 +1,13 @@
 # Changelog
 
+## [5.4.18a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.18a2) (2026-12-23)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.18a1...5.4.18a2)
+
+**Merged pull requests:**
+
+- docs: name the server hivemind-core in help, docs and docstrings [\#491](https://github.com/JarbasHiveMind/HiveMind-core/pull/491) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [5.4.18a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.18a1) (2026-12-23)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.17a1...5.4.18a1)
@@ -283,10 +291,6 @@
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.10a1...5.3.10a2)
 
-**Merged pull requests:**
-
-- test: three more files stop writing into the shared tmp [\#376](https://github.com/JarbasHiveMind/HiveMind-core/pull/376) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
-
 ## [5.3.10a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.10a1) (2026-10-21)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.9a2...5.3.10a1)
@@ -367,10 +371,6 @@
 ## [5.3.2a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.2a2) (2026-09-28)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.2a1...5.3.2a2)
-
-**Merged pull requests:**
-
-- test: measure the relay leg at root, and stop test\_db\_default.py leaking into the shared tmp [\#375](https://github.com/JarbasHiveMind/HiveMind-core/pull/375) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
 
 ## [5.3.2a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.2a1) (2026-09-26)
 
