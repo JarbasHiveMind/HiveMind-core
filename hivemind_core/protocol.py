@@ -1836,7 +1836,8 @@ class HiveMindListenerProtocol:
         running ones are left to finish on their daemon threads, so an answer
         stream that never ends does not hold the process open.
         """
-        self._revoke_check.stop()
+        if self._revoke_check is not None:
+            self._revoke_check.stop()
         with self._query_pool_lock:
             query_executor = self._query_executor
             self._query_executor = None
