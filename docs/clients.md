@@ -7,7 +7,7 @@ verify: for c in $(grep -o '^\$ hivemind-core [a-z-]*' docs/clients.md | awk '{p
 see: configuration.md
 -->
 
-A client is one row in the hub database. A satellite, a bridge or a lower hub uses the access key and the password of its row to connect. This page shows how to add a client, grant it message types, list the clients and reset a client after it changes its key.
+A client is one row in the server database. A satellite, a bridge or a lower server uses the access key and the password of its row to connect. This page shows how to add a client, grant it message types, list the clients and reset a client after it changes its key.
 
 ## Example
 
@@ -32,7 +32,7 @@ A command that cannot save its change prints `Error: the database did not save t
 
 ### Add a client
 
-1. Run `add-client`. Without `--access-key` and `--password`, the hub makes random values:
+1. Run `add-client`. Without `--access-key` and `--password`, the server makes random values:
 
    ```text
    $ hivemind-core add-client --name living-room
@@ -54,7 +54,7 @@ A command that cannot save its change prints `Error: the database did not save t
          (admin status does not exempt a client from the message type whitelist)
    ```
 
-2. Give the access key and the password to the satellite.
+2. Give the access key and the password to the client. For the text client, run `hivemind-client --app living-room set-identity --key ACCESS_KEY --password PASSWORD --host 127.0.0.1 --port 5678 --siteid living-room`, then `hivemind-client --app living-room terminal`. [Install and run a server](install-and-run.md) shows these steps.
 
 3. Grant the message types that the client sends. A client with no types gets a `hive.policy.denied` reply to each message. [Policies and ACLs](policies.md) explains the whitelist.
 
@@ -65,7 +65,7 @@ A command that cannot save its change prints `Error: the database did not save t
 
    With two or more arguments, the last argument is the client. `allow-msg ovos.utterance.handle speak 1` grants two types to client 1.
 
-The hub refuses a password that is easy to guess:
+The server refuses a password that is easy to guess:
 
 ```text
 $ hivemind-core add-client --name weak --password abc
@@ -104,11 +104,11 @@ $ hivemind-core blacklist-intent weather.intent 1
 Blacklisted 'weather.intent' for kitchen
 ```
 
-The hub reads the permissions of a connected client from the database again, at most 5 seconds after a change. The client does not need to reconnect.
+The server reads the permissions of a connected client from the database again, at most 5 seconds after a change. The client does not need to reconnect.
 
 ### Reset the Noise pin
 
-The hub records the Noise static key of a client on its first handshake (the pin). When a client is reinstalled or moves to other hardware, its key changes, and the hub refuses it. The hub log names the command to run. After you make sure that the change is real, clear the pin:
+The server records the Noise static key of a client on its first handshake (the pin). When a client is reinstalled or moves to other hardware, its key changes, and the server refuses it. The server log names the command to run. After you make sure that the change is real, clear the pin:
 
 ```text
 $ hivemind-core reset-noise-pin 1
@@ -160,7 +160,7 @@ Each command that takes `NODE_ID` also accepts the access key. Without `NODE_ID`
 | `migrate-db --from MODULE --to MODULE [--replace]` | copy all clients to another database backend; the source stays as it is. A client that the target already holds keeps the values of the target, and the command prints the names of the fields that differ. The command stops and writes nothing when the target holds another access key under the same id, or the same access key under another id. With `--replace`, the values of the source replace the values of the target, and the target keeps each access key under one id only |
 | `policy list`, `policy test KEY TYPE` | show the policy chain, or test one message type for one client |
 | `print-config` | print the configuration |
-| `listen` | start the hub |
+| `listen` | start the server |
 
 A client row starts with these values:
 
