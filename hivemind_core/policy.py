@@ -111,12 +111,16 @@ class PolicyChain:
         """Run every policy's ``review`` hook in order, applying mutations
         as we go. Returns the first deny verdict, or an allow verdict
         with the accumulated mutations already applied to ``message``.
+        A replacement ``Message`` of a mutation is copied into ``message``
+        when the whole chain allows it, so that a deny still names the type
+        that the client sent.
 
         ``Client.is_admin`` is informational only — the runner does not
         skip any policy based on it. Policies that care about admin
         status branch on ``client.is_admin`` themselves.
         """
         accumulated: List = []
+        admitted = message
         for i, policy in enumerate(self.policies):
             is_optional = self._optional[i] if i < len(self._optional) else False
             try:
@@ -147,6 +151,8 @@ class PolicyChain:
                 try:
                     result = mutation.apply(message, client)
                     if result is not None:
+                        if not isinstance(result, Message):
+                            raise TypeError(f"{type(result).__name__} is not a Message")
                         message = result
                     accumulated.append(mutation)
                 except Exception as e:
@@ -157,6 +163,9 @@ class PolicyChain:
                         mutation=type(mutation).__name__,
                         error=str(e),
                     )
+        admitted.msg_type = message.msg_type
+        admitted.data = message.data
+        admitted.context = message.context
         final = Verdict.allow(*accumulated)
         # Synthetic chain-complete trace: fire on_verdict with policy=None
         # so tracers can see the full accumulated mutation set.

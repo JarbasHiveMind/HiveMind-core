@@ -93,7 +93,7 @@ The hub compares the exact type name. OpenVoiceOS sends `ovos.utterance.handle`,
 | 1 | `DefaultSessionPolicy` | no | denies a non-admin message that uses the session id `default` |
 | 2 and on | the entries of `policy.chain` | yes | the plugin decides |
 
-The policies run in order. The first deny stops the chain. A policy can also return mutations, which change the message before the next policy runs. Binary payloads pass the chain too, without mutations.
+The policies run in order. The first deny stops the chain. A policy can also return mutations, which change or replace the message before the next policy runs. The agent gets the changed message. Binary payloads pass the chain too, without mutations.
 
 The chain fails closed. When a policy raises an exception, the result is a deny with code `policy_error`. An entry with `"optional": true` is the exception: an error in its review goes to the log, and the chain continues. An entry that does not load stops the whole chain from building, also when it is optional. When the chain cannot be built from the configuration, the hub installs `DenyAllPolicy` after the two built-in policies. A type that is not in `allowed_types` still gets `acl_disallowed_type`. Each other message gets `policy_chain_unavailable`. The log says `failed to build policy chain; installing DenyAllPolicy fallback`.
 
