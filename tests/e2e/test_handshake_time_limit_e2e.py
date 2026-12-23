@@ -67,9 +67,15 @@ def _close_frame(sock):
             return struct.unpack("!H", frame.data[:2])[0], frame.data[2:].decode()
 
 
+def _limit_threads():
+    return {t for t in threading.enumerate() if t.name == "hivemind-handshake-limit"}
+
+
 def test_silent_connections_are_closed_at_the_limit(master):
+    of_other_tests = _limit_threads()  # servers with the default limit
     start = time.monotonic()
     socks = [_stranger(master) for _ in range(5)]
+    assert len(_limit_threads() - of_other_tests) == 1  # one for all of them
     socks[0].send(json.dumps({"msg_type": "hello", "payload": {}}))
 
     assert [_close_frame(s) for s in socks] == [
@@ -78,9 +84,7 @@ def test_silent_connections_are_closed_at_the_limit(master):
     assert _wait_for(lambda: master.network_protocol._clients == [])
     assert [r["reason"] for r in
             master.hm_protocol.get_recent_rejections()] == ["handshake_timeout"] * 5
-    # one thread for all of them, and none when no connection waits
-    assert _wait_for(lambda: "hivemind-handshake-limit" not in
-                     [t.name for t in threading.enumerate()])
+    assert _wait_for(lambda: _limit_threads() <= of_other_tests)
 
 
 def test_a_client_stays_after_the_limit(master, client):
