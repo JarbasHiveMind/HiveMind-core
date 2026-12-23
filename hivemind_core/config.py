@@ -144,6 +144,12 @@ _DEFAULT = {
     "handshake_failures_per_key": 5,
     "handshake_failures_per_ip": 20,
     "handshake_failure_window": 60,
+
+    # Seconds that a connection has to complete its handshake. The first
+    # connection of a client derives a key with argon2id (64 MiB), which takes
+    # seconds on a small board, and a client that is closed before it ends starts
+    # again. 0 sets no limit.
+    "handshake_timeout": 120,
 }
 
 

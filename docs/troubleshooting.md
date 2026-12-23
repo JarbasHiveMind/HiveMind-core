@@ -43,6 +43,8 @@ The client has no message types. Grant them with `hivemind-core allow-msg ovos.u
 | :--- | :--- | :--- |
 | `client Noise static key contradicts the pinned key` | the client presents a Noise static key that is different from the pin | when the client was reinstalled or moved, run `hivemind-core reset-noise-pin <id>`; otherwise find the device that uses the credentials |
 | `too many failed handshakes` | the access key or the IP reached the handshake rate limit | make sure that the client has the correct password, then wait for `handshake_failure_window` seconds |
+| `handshake not complete in time` | the client did not complete the handshake inside `handshake_timeout` | increase `handshake_timeout` when the log shows this for a slow device at each attempt; otherwise do nothing, the client connects again without help |
+| a slow device never connects on the websocket, and the log does not show `handshake not complete in time` | the device does not answer a ping while it calculates its key, so the keepalive closes the connection first | set longer values for `websocket_ping_interval` and `websocket_ping_timeout` on the server and on the client, see [Slow devices on the websocket](configuration.md#slow-devices-on-the-websocket) |
 | `this node requires protocol v3 (the Noise handshake)` | the client cannot do the Noise handshake, or it gave no password | upgrade the client library (`hivemind-bus-client`) |
 | `pattern/suite not offered` | the client picked a Noise pattern or suite that the hub did not offer | upgrade the client library |
 

@@ -71,6 +71,7 @@ To see the result, run `hivemind-core print-config`.
 | `handshake_failures_per_key` | `5` | failed handshakes for one access key, inside the window, that block that key; `0` turns the limit off |
 | `handshake_failures_per_ip` | `20` | failed handshakes from one source IP, inside the window, that block that IP; `0` turns the limit off |
 | `handshake_failure_window` | `60` | the length of the window for the two limits above, in seconds |
+| `handshake_timeout` | `120` | seconds that a connection has to complete its handshake; `0` sets no limit. See [Handshake time limit](#handshake-time-limit) |
 
 The `HIVEMIND_DISABLE_PASSWORD_STRENGTH_CHECK=1` environment variable also turns off the check at the handshake. The check at `add-client` always applies.
 
@@ -79,6 +80,37 @@ A transformer plugin loads only when its name is a key of its block, for example
 ### Handshake rate limit
 
 The hub counts failed handshakes for each access key and for each source IP. When a count reaches its limit inside `handshake_failure_window`, the hub refuses each handshake from that key or that IP until the oldest failure leaves the window. A successful handshake does not reset a count. The two limits must be non-negative integers. The hub refuses other values with a `ValueError`. [Security model](security.md#handshake-rate-limit) explains the defence.
+
+### Handshake time limit
+
+The server closes a connection that does not complete its handshake inside `handshake_timeout`, with close code 1013. The client can connect again. A closed connection of this kind does not count as a failed handshake, unless the server already sent its part of the Noise handshake.
+
+The first connection of a client includes the calculation of a key from the password. The Python client deletes this key when the connection closes before the end of the handshake, and starts the calculation again at the next attempt. A device that needs more time than the limit therefore never connects.
+
+Set a longer limit in these cases:
+
+- The device needs more than 120 seconds for the key. The calculation uses 64 MiB of memory, so a slow board with little free memory is the most probable case. On the websocket, change the keepalive too: see [Slow devices on the websocket](#slow-devices-on-the-websocket).
+- The transport delivers messages slowly, such as one that reads a mailbox. The server sends its parameters, and two or three handshake messages follow, one after the other. The limit must cover the delay of all of them.
+
+Set `0` when the delay of the transport has no known limit. A connection with a valid access key and no password then stays open until the transport closes it.
+
+A negative value, or a value that is not a number, is not a limit. The server then uses 120 seconds and logs a warning at the start.
+
+#### Slow devices on the websocket
+
+The client does not answer a ping while it calculates the key. The websocket keepalive therefore closes the connection of a slow device before `handshake_timeout` does, and a longer `handshake_timeout` alone does not help. With the default values, a device that needs 70 seconds for the key never connects.
+
+Two settings control the keepalive. The server and the client each have their own values:
+
+| Setting | Server default | Python client default | Meaning |
+| :--- | :--- | :--- | :--- |
+| `websocket_ping_interval` | `30` | `25` | seconds between two pings; `0` sends no pings |
+| `websocket_ping_timeout` | `20` | `10` | seconds to wait for the answer to a ping |
+
+For a slow device, set `websocket_ping_interval` to more than the time of the key calculation, on the server and on the client. No ping then falls into the calculation. Increase `websocket_ping_timeout` too when the answers are slow, but keep it shorter than the interval.
+
+- On the server, both are keys of the `hivemind-websocket-plugin` block in `network_protocol`.
+- On the Python client, both are arguments of `HiveMessageBusClient`. The client also reads the environment variables `HIVEMIND_WEBSOCKET_CLIENT_PING_INTERVAL` and `HIVEMIND_WEBSOCKET_CLIENT_PING_TIMEOUT`.
 
 ### Transports
 

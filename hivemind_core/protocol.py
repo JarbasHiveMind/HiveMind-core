@@ -14,6 +14,7 @@ import re
 import threading
 import time
 import uuid
+import weakref
 from collections import OrderedDict, deque
 from concurrent.futures import Future as ConcurrentFuture, ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -255,6 +256,17 @@ def _non_negative_float(value, default: float) -> float:
     return parsed if parsed >= 0 else default
 
 
+def _handshake_timeout(cfg: dict) -> float:
+    value = cfg.get("handshake_timeout", 120)
+    # -1 is no valid limit, so it marks a value that can not be used
+    limit = _non_negative_float(value, -1.0)
+    if limit < 0:
+        LOG.warning(f"server config 'handshake_timeout' must be a non-negative "
+                    f"number, got {value!r}: using 120 seconds")
+        return 120.0
+    return limit
+
+
 def _failure_limit(cfg: dict, name: str, default: int) -> int:
     value = cfg.get(name, default)
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
@@ -306,6 +318,45 @@ class HandshakeFailureLimiter:
                 while len(self._failures) > self.MAX_IDENTITIES:
                     self._failures.popitem(last=False)
             times.append(now)
+
+
+class HandshakeDeadlines:
+    """Calls ``expire`` for each watched connection when its time is over.
+
+    One thread serves all connections, and it runs only while one waits, so a
+    flood of connections starts no flood of threads.
+    """
+
+    def __init__(self, expire: Callable[["HiveMindClientConnection"], None]):
+        self.expire = expire
+        self._waiting: deque = deque()  # (deadline, weak reference), oldest first
+        self._running = False
+        self._lock = threading.Lock()
+
+    def watch(self, client: "HiveMindClientConnection", limit: float) -> None:
+        with self._lock:
+            self._waiting.append((time.monotonic() + limit, weakref.ref(client)))
+            if self._running:
+                return
+            self._running = True
+        threading.Thread(target=self._run, daemon=True,
+                         name="hivemind-handshake-limit").start()
+
+    def _run(self) -> None:
+        while True:
+            with self._lock:
+                if not self._waiting:
+                    self._running = False
+                    return
+                deadline, ref = self._waiting.popleft()
+            time.sleep(max(0.0, deadline - time.monotonic()))
+            client = ref()
+            if client is None:
+                continue
+            try:
+                self.expire(client)
+            except Exception:
+                LOG.exception(f"can not close {client.peer} at its handshake limit")
 
 
 class UnencryptedMessageError(ValueError):
@@ -991,6 +1042,10 @@ class HiveMindListenerProtocol:
     # value here instead of raising AttributeError.
     last_seen_update_interval: float = field(default=0.0, init=False)
     max_flood_hops: int = field(default=0, init=False)
+    # seconds that a connection has to complete its handshake; 0 sets no limit
+    handshake_timeout: float = field(default=0.0, init=False)
+    _handshake_deadlines: Optional[HandshakeDeadlines] = field(
+        default=None, init=False, repr=False)
     # NODE-1 §4: set once a message from the upstream master has been refused
     # for crossing ``max_flood_hops`` on the way back down to satellites (see
     # ``_log_master_relay_ceiling_refusal``). There is exactly one upstream
@@ -1062,7 +1117,7 @@ class HiveMindListenerProtocol:
         "invalid_noise_frame", "unencrypted_frame", "internal_error",
         "illegal_broadcast", "illegal_propagate", "illegal_query",
         "illegal_cascade", "illegal_escalate", "malformed_frame",
-        "handshake_rate_limited", "client_revoked",
+        "handshake_rate_limited", "handshake_timeout", "client_revoked",
         "other",
     })
     # backing store for ``recent_rejections``; None so a bypass-built
@@ -1121,6 +1176,8 @@ class HiveMindListenerProtocol:
         )
         self.max_flood_hops = int(hops) if math.isfinite(hops) else 0
         cfg = get_server_config()
+        self.handshake_timeout = _handshake_timeout(cfg)
+        self._handshake_deadlines = HandshakeDeadlines(self._close_unfinished_handshake)
         window = _non_negative_float(cfg.get("handshake_failure_window", 60), 60.0)
         self._key_failures = HandshakeFailureLimiter(
             _failure_limit(cfg, "handshake_failures_per_key", 5), window)
@@ -1772,6 +1829,9 @@ class HiveMindListenerProtocol:
             close_connection(client, 1008,
                              "this node requires protocol v3 (the Noise handshake)")
             return
+
+        if 0 < self.handshake_timeout < math.inf:
+            self._handshake_deadlines.watch(client, self.handshake_timeout)
 
         hello_payload = {
             "pubkey": client.handshake.pubkey,
@@ -2574,6 +2634,11 @@ class HiveMindListenerProtocol:
         """
         noise_params = message.payload.get("noise") or {}
 
+        if client.disconnected:
+            # a late frame on a connection that is being closed: an answer
+            # would start a handshake that then counts as a failed one
+            return
+
         if client.noise_transport is not None:
             # Session already established; a client-controlled duplicate or
             # replayed HANDSHAKE frame must not reach a None noise_handshake.
@@ -2745,6 +2810,17 @@ class HiveMindListenerProtocol:
         client.noise_handshake = None
         LOG.info(f"protocol v3 Noise session established with {client.peer}")
         self._announce_client(client)
+
+    def _close_unfinished_handshake(self, client: HiveMindClientConnection):
+        """Close a connection that is still not a client at its time limit."""
+        if client.reported or client.disconnected:
+            return
+        LOG.warning(f"closing {client.peer}: its handshake was not complete "
+                    f"after {self.handshake_timeout:g} seconds")
+        self.record_rejection(client, 1013, "handshake_timeout")
+        client.disconnected = True
+        # not 1008: a client reads that as a refused key and stops
+        close_connection(client, 1013, "handshake not complete in time")
 
     def _announce_client(self, client: HiveMindClientConnection):
         """Report a client to the plugins and on the agent bus. Its handshake is
