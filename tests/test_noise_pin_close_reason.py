@@ -27,7 +27,8 @@ def _pin_mismatch(proto, client_id=None):
         hm_protocol=proto)
     client.name = "sat-a"
     if client_id is not None:
-        client._resolved_user = MagicMock(client_id=client_id)
+        client._resolved_user = MagicMock(
+            client_id=client_id, api_key=KEY)
         proto.db.refresh.return_value = client._resolved_user
     client.noise_handshake = MagicMock()
     transport = MagicMock()
@@ -67,7 +68,8 @@ class TestNoisePinCloseReason(unittest.TestCase):
         # FAIL-BEFORE: a warm cache returns the PSK from memory with no row
         # lookup, so the hint said "<client id>" instead of the row id.
         proto = _make_protocol()
-        proto.db.get_client_by_api_key.return_value = MagicMock(client_id=7)
+        proto.db.get_client_by_api_key.return_value = MagicMock(
+            client_id=7, api_key=KEY)
         psk_key = (b"node", "password")
         proto._remember_noise_psk(psk_key, b"psk")
         proto._persisted_noise_psk_keys().add(KEY)

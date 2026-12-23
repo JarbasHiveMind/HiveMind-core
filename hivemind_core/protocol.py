@@ -1034,6 +1034,7 @@ class HiveMindListenerProtocol:
     # it lacked: three permissions still gate the five types, and QUERY stays
     # paired with ESCALATE and CASCADE with PROPAGATE (NODE-1 §4).
     REJECTION_REASONS = frozenset({
+        "access_key_changed",
         "invalid_key", "invalid_authorization", "protocol_v3_required",
         "noise_handshake_failed", "noise_pin_mismatch", "non_noise_frame",
         "invalid_noise_frame", "unencrypted_frame", "internal_error",
@@ -1800,28 +1801,39 @@ class HiveMindListenerProtocol:
         ``update_item`` replaces the whole row, so a write of a row that was
         read earlier undoes a revoke or a grant made in between. The read goes
         by row id, because a backend may cache its lookup by access key.
-        Returns None when the row is gone or revoked: it must not be written.
+        Returns None when the row is gone or no longer holds the access key of
+        ``client``: it must not be written.
         """
         client.resolve_user(self.db)  # learns the row id
         user = client.resolve_user(self.db, force=True)
-        if user is None or user.api_key == REVOKED_API_KEY:
+        if user is None or not self._holds_key(user, client):
             return None
         return user
 
+    @staticmethod
+    def _holds_key(user: Client, client: HiveMindClientConnection) -> bool:
+        return user.api_key == client.key and user.api_key != REVOKED_API_KEY
+
     def _close_if_revoked(self, client: HiveMindClientConnection,
                           user: Optional[Client]) -> bool:
-        """Close the connection when ``user``, the row of ``client``, is
-        revoked. The other fields of a revoked row say nothing: a backend
-        leaves them at their defaults, which grant PROPAGATE.
+        """Close the connection when ``user``, the row of ``client``, no longer
+        holds its access key: the key was revoked or changed, or the id has
+        another client. The other fields of the row then say nothing about
+        this connection: a revoked row has the defaults, which grant PROPAGATE.
 
         No row is not a revoke. The plugins keep the row of a revoked client,
         and some report a failed read as no row; a close would then cut off a
         client for a database fault.
         """
-        if user is None or user.api_key != REVOKED_API_KEY:
+        if user is None or self._holds_key(user, client):
             return False
-        LOG.warning(f"closing {client.peer}: its access key was revoked")
-        self.record_rejection(client, 1008, "client_revoked")
+        if user.api_key == REVOKED_API_KEY:
+            LOG.warning(f"closing {client.peer}: its access key was revoked")
+            self.record_rejection(client, 1008, "client_revoked")
+        else:
+            LOG.warning(f"closing {client.peer}: client {user.client_id} has "
+                        f"another access key in the database")
+            self.record_rejection(client, 1008, "access_key_changed")
         close_connection(client, 1008, "invalid api key")
         return True
 

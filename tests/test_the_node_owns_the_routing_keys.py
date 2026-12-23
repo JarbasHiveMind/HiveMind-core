@@ -38,7 +38,7 @@ def _make_protocol(plugin_id="hivemind-ovos-agent-plugin"):
     agent.callbacks = MagicMock()
     agent.plugin_id = plugin_id
 
-    db_user = MagicMock()
+    db_user = MagicMock(api_key="test-key")
     db_user.is_admin = False
     db_user.allowed_types = ["speak", "recognizer_loop:utterance"]
     db_user.skill_blacklist = []

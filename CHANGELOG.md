@@ -1,5 +1,13 @@
 # Changelog
 
+## [5.4.7a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.7a1) (2026-12-23)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.6a1...5.4.7a1)
+
+**Merged pull requests:**
+
+- fix: close a connection when its row holds another access key [\#453](https://github.com/JarbasHiveMind/HiveMind-core/pull/453) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [5.4.6a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.6a1) (2026-12-23)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.5a1...5.4.6a1)
@@ -358,10 +366,6 @@
 ## [5.1.4a5](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.1.4a5) (2026-09-13)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.1.4a4...5.1.4a5)
-
-**Merged pull requests:**
-
-- chore: raise hivescope floor to \>=0.8.6a1 [\#339](https://github.com/JarbasHiveMind/HiveMind-core/pull/339) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
 
 ## [5.1.4a4](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.1.4a4) (2026-09-13)
 

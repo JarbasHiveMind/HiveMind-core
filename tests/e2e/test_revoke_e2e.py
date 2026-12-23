@@ -224,3 +224,46 @@ def test_a_grant_that_is_taken_away_applies_to_the_open_connection(mesh):
 
     assert m.received(HiveMessageType.PROPAGATE) == []
     assert m.closed[0][0] == POLICY_KICK_CLOSE_CODE
+
+
+def _new_key(row):
+    """What an admin panel writes for a client that gets another key."""
+    row.api_key = "a-new-access-key"
+    row.password = "a-new-password-7281"
+
+
+def _another_client(row):
+    """The id belongs to another client, for example after ``migrate-db``."""
+    _new_key(row)
+    row.name = "bedroom"
+    row.can_propagate = row.can_broadcast = row.is_admin = True
+
+
+@pytest.mark.parametrize("module", [SQLITE, JSON])
+@pytest.mark.parametrize("change", [_new_key, _another_client])
+@pytest.mark.parametrize("sign", ["message", "keepalive"])
+def test_a_row_with_another_key_is_not_the_row_of_the_connection(
+        mesh, module, change, sign):
+    m = mesh(module).start()
+    m.master.hm_protocol.last_seen_update_interval = 0
+    with Database(module) as db:
+        row = db.get_client_by_id(1)
+        change(row)
+        db.update_item(row)
+    if module == JSON:
+        m.master.hm_protocol.db.sync()  # this backend holds its file in memory
+    before = _row(module).serialize()
+    m.expire_row()
+
+    if sign == "message":
+        m.sender.send(_wrapped(HiveMessageType.PROPAGATE))
+    else:
+        m.master.hm_protocol.update_last_seen(m.connection)
+
+    assert m.closed == [(1008, "invalid api key")]
+    assert m.received(HiveMessageType.PROPAGATE) == []
+    assert [r["reason"] for r in
+            m.master.hm_protocol.get_recent_rejections()] == ["access_key_changed"]
+    for write in WRITES:
+        _write(m, write)
+    assert _row(module).serialize() == before

@@ -166,8 +166,9 @@ def test_a_direct_send_waits_for_the_handshake(master, stranger):
 def test_a_satellite_that_says_hello_first_still_connects(master, member):
     """An MQTT satellite opens its connection with a HELLO in the clear."""
     def hello_first(client):
-        client.once(HiveMessageType.HELLO, lambda _: client.emit(
-            HiveMessage(HiveMessageType.HELLO, {})))
+        # on the socket, because ``emit`` refuses a message before the handshake
+        client.once(HiveMessageType.HELLO, lambda _: client.client.send(
+            json.dumps({"msg_type": "hello", "payload": {}})))
 
     client = member("kitchen", on_open=hello_first)
 
