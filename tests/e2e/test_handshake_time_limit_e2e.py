@@ -128,6 +128,20 @@ def test_the_limit_comes_from_the_server_config(config, limit):
     assert protocol.handshake_timeout == limit
 
 
+@pytest.mark.parametrize("value", [-5, "two minutes", None, float("nan")])
+def test_a_value_that_is_no_limit_is_reported(value):
+    with patch("hivemind_core.protocol.get_server_config",
+               return_value={"handshake_timeout": value}), \
+            patch("hivemind_core.protocol.LOG.warning") as warning:
+        protocol = HiveMindListenerProtocol(agent_protocol=MagicMock(), db=MagicMock())
+
+    assert protocol.handshake_timeout == 120
+    texts = [c.args[0] for c in warning.call_args_list
+             if "handshake_timeout" in c.args[0]]
+    assert len(texts) == 1
+    assert repr(value) in texts[0] and "using 120 seconds" in texts[0]
+
+
 def test_zero_sets_no_limit(master):
     protocol = master.hm_protocol
     protocol.handshake_timeout = 0

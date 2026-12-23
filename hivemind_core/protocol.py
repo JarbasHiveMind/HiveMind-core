@@ -251,6 +251,17 @@ def _non_negative_float(value, default: float) -> float:
     return parsed if parsed >= 0 else default
 
 
+def _handshake_timeout(cfg: dict) -> float:
+    value = cfg.get("handshake_timeout", 120)
+    # -1 is no valid limit, so it marks a value that can not be used
+    limit = _non_negative_float(value, -1.0)
+    if limit < 0:
+        LOG.warning(f"server config 'handshake_timeout' must be a non-negative "
+                    f"number, got {value!r}: using 120 seconds")
+        return 120.0
+    return limit
+
+
 def _failure_limit(cfg: dict, name: str, default: int) -> int:
     value = cfg.get(name, default)
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
@@ -1143,8 +1154,7 @@ class HiveMindListenerProtocol:
         )
         self.max_flood_hops = int(hops) if math.isfinite(hops) else 0
         cfg = get_server_config()
-        self.handshake_timeout = _non_negative_float(
-            cfg.get("handshake_timeout", 120), 120.0)
+        self.handshake_timeout = _handshake_timeout(cfg)
         self._handshake_deadlines = HandshakeDeadlines(self._close_unfinished_handshake)
         window = _non_negative_float(cfg.get("handshake_failure_window", 60), 60.0)
         self._key_failures = HandshakeFailureLimiter(

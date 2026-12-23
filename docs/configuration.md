@@ -89,10 +89,28 @@ The first connection of a client includes the calculation of a key from the pass
 
 Set a longer limit in these cases:
 
-- The device needs more than 120 seconds for the key. The calculation uses 64 MiB of memory, so a slow board with little free memory is the most probable case.
+- The device needs more than 120 seconds for the key. The calculation uses 64 MiB of memory, so a slow board with little free memory is the most probable case. On the websocket, change the keepalive too: see [Slow devices on the websocket](#slow-devices-on-the-websocket).
 - The transport delivers messages slowly, such as one that reads a mailbox. The server sends its parameters, and two or three handshake messages follow, one after the other. The limit must cover the delay of all of them.
 
 Set `0` when the delay of the transport has no known limit. A connection with a valid access key and no password then stays open until the transport closes it.
+
+A negative value, or a value that is not a number, is not a limit. The server then uses 120 seconds and logs a warning at the start.
+
+#### Slow devices on the websocket
+
+The client does not answer a ping while it calculates the key. The websocket keepalive therefore closes the connection of a slow device before `handshake_timeout` does, and a longer `handshake_timeout` alone does not help. With the default values, a device that needs 70 seconds for the key never connects.
+
+Two settings control the keepalive. The server and the client each have their own values:
+
+| Setting | Server default | Python client default | Meaning |
+| :--- | :--- | :--- | :--- |
+| `websocket_ping_interval` | `30` | `25` | seconds between two pings; `0` sends no pings |
+| `websocket_ping_timeout` | `20` | `10` | seconds to wait for the answer to a ping |
+
+For a slow device, set `websocket_ping_interval` to more than the time of the key calculation, on the server and on the client. No ping then falls into the calculation. Increase `websocket_ping_timeout` too when the answers are slow, but keep it shorter than the interval.
+
+- On the server, both are keys of the `hivemind-websocket-plugin` block in `network_protocol`.
+- On the Python client, both are arguments of `HiveMessageBusClient`. The client also reads the environment variables `HIVEMIND_WEBSOCKET_CLIENT_PING_INTERVAL` and `HIVEMIND_WEBSOCKET_CLIENT_PING_TIMEOUT`.
 
 ### Transports
 
