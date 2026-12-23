@@ -131,7 +131,7 @@ Password: correct-horse-battery-staple-91
 
 Without `--yes`, the command asks for confirmation. When more than one id has the same access key, the command revokes all of them and prints the other ids. If the database refuses a write, the command stops with an error. Repeat the same command to revoke the ids that remain.
 
-A connected client loses its connection too, with close code 1008 and the reason `invalid api key`. This occurs at its next message, or at its next keepalive on a transport that reports one, such as the websocket. The server can use a client row for 5 seconds before it reads it again, and it handles a keepalive at most once per `last_seen_update_interval`.
+A connected client loses its connection too, with close code 1008 and the reason `invalid api key`. This occurs at its next message. The server also checks all connected clients every `revoke_check_interval` seconds (default `30`), so an idle client loses its connection on every transport. The server can use a client row for 5 seconds before it reads it again for a message.
 
 The same occurs when the access key of a client changes in the database, for example in an admin panel, or when its id gets another client. The connection used the old key, so the server closes it. The client then cannot connect until it has the new key.
 

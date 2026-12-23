@@ -74,3 +74,20 @@ def _answer_queries_inline(request, monkeypatch):
     from hivemind_core.protocol import HiveMindListenerProtocol
     monkeypatch.setattr(HiveMindListenerProtocol, "_query_executor",
                         _InlineExecutor())
+
+
+@pytest.fixture(autouse=True)
+def _stop_revoke_checks(monkeypatch):
+    """A server that a test leaves with a client keeps its check running, and
+    the log lines of that thread would then appear in a later test."""
+    from hivemind_core.protocol import RevokeCheck
+    started, start = [], RevokeCheck.start
+
+    def record(check, interval):
+        started.append(check)
+        start(check, interval)
+
+    monkeypatch.setattr(RevokeCheck, "start", record)
+    yield
+    for check in started:
+        check.stop()
