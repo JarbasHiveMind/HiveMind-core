@@ -1,5 +1,13 @@
 # Changelog
 
+## [5.4.13a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.13a1) (2026-12-23)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.12a1...5.4.13a1)
+
+**Merged pull requests:**
+
+- fix: close a connection that does not complete its handshake [\#454](https://github.com/JarbasHiveMind/HiveMind-core/pull/454) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [5.4.12a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.12a1) (2026-12-23)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.11a1...5.4.12a1)
@@ -366,10 +374,6 @@
 ## [5.2.5a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.2.5a1) (2026-09-16)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.2.4a2...5.2.5a1)
-
-**Merged pull requests:**
-
-- fix: the injected speak carries a string destination \(OVOS-MSG-1 §3.3\) [\#357](https://github.com/JarbasHiveMind/HiveMind-core/pull/357) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
 
 ## [5.2.4a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.2.4a2) (2026-09-16)
 
