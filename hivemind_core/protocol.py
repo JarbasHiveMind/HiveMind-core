@@ -170,6 +170,10 @@ OUTSTANDING_QUERY_MAX = 256
 # the architecture lane.
 POLICY_KICK_CLOSE_CODE = 4003
 
+#: ``Client.api_key`` of a row whose client was revoked. The plugin contract
+#: keeps the row, so that its id is not used again (``AbstractDB.delete_item``).
+REVOKED_API_KEY = "revoked"
+
 
 def _handshake_failure_text(exc: BaseException) -> str:
     """Name the exception even when it carries no message.
@@ -994,7 +998,8 @@ class HiveMindListenerProtocol:
         "invalid_noise_frame", "unencrypted_frame", "internal_error",
         "illegal_broadcast", "illegal_propagate", "illegal_query",
         "illegal_cascade", "illegal_escalate", "malformed_frame",
-        "handshake_rate_limited", "other",
+        "handshake_rate_limited", "client_revoked", "client_row_missing",
+        "other",
     })
     # backing store for ``recent_rejections``; None so a bypass-built
     # instance still sees a class default. One lock for every instance:
@@ -1440,7 +1445,7 @@ class HiveMindListenerProtocol:
         try:
             binding = self._noise_psk_binding(key[0])
             with self.db:
-                user = self._noise_psk_row(client)
+                user = self._fresh_row(client)
                 if user is None:
                     return
                 metadata = user.metadata if isinstance(user.metadata, dict) else {}
@@ -1777,8 +1782,43 @@ class HiveMindListenerProtocol:
         # meanwhile derive its PSK so the two derivations overlap
         self._prewarm_noise_psk(client)
 
+    def _fresh_row(self, client: HiveMindClientConnection) -> Optional[Client]:
+        """The database row of ``client``, read for a write.
+
+        ``update_item`` replaces the whole row, so a write of a row that was
+        read earlier undoes a revoke or a grant made in between. The read goes
+        by row id, because a backend may cache its lookup by access key.
+        Returns None when the row is gone or revoked: it must not be written.
+        """
+        client.resolve_user(self.db)  # learns the row id
+        user = client.resolve_user(self.db, force=True)
+        if user is None or user.api_key == REVOKED_API_KEY:
+            return None
+        return user
+
+    def _close_if_revoked(self, client: HiveMindClientConnection,
+                          user: Optional[Client]) -> bool:
+        """Close the connection when ``user``, the row of ``client``, grants
+        nothing any more. The other fields of a revoked row say nothing: a
+        backend leaves them at their defaults, which grant PROPAGATE.
+        """
+        if user is None:
+            # Removed, or a backend that reports a failed read as no row. The
+            # client may try again, and the transport then looks it up afresh.
+            code, reason, reason_code = 1011, "client not in the database", "client_row_missing"
+        elif user.api_key == REVOKED_API_KEY:
+            code, reason, reason_code = 1008, "invalid api key", "client_revoked"
+        else:
+            return False
+        LOG.warning(f"closing {client.peer}: {reason_code}")
+        self.record_rejection(client, code, reason_code)
+        close_connection(client, code, reason)
+        return True
+
     def update_last_seen(self, client: HiveMindClientConnection):
-        """track timestamps of last client interaction"""
+        """Track the time of the last client interaction. A transport calls
+        this for a keepalive too, so an idle client that was revoked is
+        closed here."""
         update_interval = self.last_seen_update_interval
         mono_now = None
         if update_interval > 0:
@@ -1787,11 +1827,12 @@ class HiveMindListenerProtocol:
             if last_update is not None and mono_now - last_update < update_interval:
                 return
         with self.db:
-            user = self.db.get_client_by_api_key(client.key)
+            user = self._fresh_row(client)
             if user is None:
                 # key was revoked / never existed — nothing to update
                 LOG.debug(f"can not update last seen, no client for key: {client.key}")
                 self._last_seen_updates.pop(client.key, None)
+                self._close_if_revoked(client, client.resolve_user(self.db))
                 return
             user.last_seen = time.time()
             LOG.debug(f"updated last seen timestamp: {client.key} - {user.last_seen}")
@@ -2027,11 +2068,12 @@ class HiveMindListenerProtocol:
             except Exception:
                 LOG.exception("handle_message: failed to resolve user for privilege refresh")
             else:
-                if user is not None:
-                    client.is_admin = user.is_admin
-                    client.can_broadcast = user.can_broadcast
-                    client.can_propagate = user.can_propagate
-                    client.can_escalate = user.can_escalate
+                if self._close_if_revoked(client, user):
+                    return
+                client.is_admin = user.is_admin
+                client.can_broadcast = user.can_broadcast
+                client.can_propagate = user.can_propagate
+                client.can_escalate = user.can_escalate
 
         # update internal peer ID
         message.update_source_peer(client.peer)
@@ -2367,7 +2409,7 @@ class HiveMindListenerProtocol:
         failed write raises IntercomPinUnavailable and leaves memory alone."""
         try:
             with self.db:
-                user = self.db.get_client_by_api_key(client.key)
+                user = self._fresh_row(client)
                 if user is None:
                     raise IntercomPinUnavailable(
                         f"no client row for {client.peer} to pin against")
@@ -2402,7 +2444,7 @@ class HiveMindListenerProtocol:
         """Persist a client's Noise static public key against its identity."""
         try:
             with self.db:
-                user = self.db.get_client_by_api_key(client.key)
+                user = self._fresh_row(client)
                 if user is None:
                     return
                 user.metadata = user.metadata or {}
