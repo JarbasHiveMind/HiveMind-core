@@ -10,6 +10,7 @@ Spec: https://github.com/JarbasHiveMind/HiveMind-core/issues/85
 """
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, TYPE_CHECKING
 
@@ -153,7 +154,9 @@ class PolicyChain:
                     if result is not None:
                         if not isinstance(result, Message):
                             raise TypeError(f"{type(result).__name__} is not a Message")
-                        message = result
+                        if result is not message:
+                            # a policy can return the same object for each client
+                            message = deepcopy(result)
                     accumulated.append(mutation)
                 except Exception as e:
                     LOG.exception("mutation application failed")

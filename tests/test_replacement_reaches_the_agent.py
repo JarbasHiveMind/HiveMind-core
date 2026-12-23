@@ -3,6 +3,7 @@
 HIVEMIND-POLICY-1 §3: a mutation is applied to the message before the policies
 after it *and the backend* see it.
 """
+from copy import deepcopy
 from unittest.mock import MagicMock
 
 import pytest
@@ -49,6 +50,18 @@ class Policy(PolicyPlugin):
 def _other(message):
     return Message("other", {"utterances": ["safe text"], "lang": "pt-PT"},
                    {"note": "from the policy"})
+
+
+class BlockForClient(PolicyPlugin):
+    """Writes a restriction of the client into the session, as the OVOS policy does."""
+
+    def review(self, message, client):
+        class Block(Mutation):
+            def apply(self, message, client):
+                session = message.context.setdefault("session", {})
+                session.setdefault("blacklisted_intents", []).append(client.name)
+
+        return Verdict.allow(Block())
 
 
 @pytest.fixture
@@ -99,6 +112,32 @@ def test_the_answer_to_a_query_uses_the_replacement(node):
     admitted = protocol._admit_for_query(_utterance(), client)
 
     assert admitted.data == {"utterances": ["safe text"], "lang": "pt-PT"}
+
+
+def test_clients_do_not_share_a_constant_replacement(node):
+    protocol, first = node
+    second = HiveMindClientConnection(
+        key="test-key", send_msg=MagicMock(), disconnect=MagicMock(),
+        hm_protocol=protocol, sess=Session(session_id="other"))
+    second.name = "second-client"
+    second.allowed_types = [UTTERANCE]
+    constant = Message("other", {"n": {}}, {"session": {}})
+    protocol.policy_chain = PolicyChain(policies=[
+        Policy(Verdict.allow(Replace(lambda message: constant), Tag())), BlockForClient()])
+    emit = protocol.agent_protocol.bus.emit
+
+    protocol.handle_inject_agent_msg(_utterance(), first)
+    sent = emit.call_args[0][0]
+    query = protocol._admit_for_query(_utterance(), first)
+    before = [deepcopy((m.data, m.context)) for m in (sent, query)]
+    protocol.handle_inject_agent_msg(_utterance(), second)
+
+    assert [(m.data, m.context) for m in (sent, query)] == before
+    assert sent.context["source"] == query.context["source"] == first.peer
+    last = emit.call_args[0][0]
+    assert last.context["source"] == second.peer != first.peer
+    assert last.context["session"]["blacklisted_intents"] == ["second-client"]
+    assert (constant.data, constant.context) == ({"n": {}}, {"session": {}})
 
 
 def test_a_later_deny_names_the_type_that_the_client_sent(node):
