@@ -1052,36 +1052,65 @@ class CascadeCollector:
 class _DaemonWorkerPool:
     """Runs submitted jobs on daemon threads, at most ``workers`` at a time.
 
-    A job that waits for a worker blocks on a semaphore and is dropped, never
-    run, once the pool is shut down. The threads are daemons because a job can
-    wait on a backend stream that never ends, and such a job must not hold the
-    process open at exit, which the threads of a ``ThreadPoolExecutor`` do.
+    Jobs start in the order of ``submit``: a job that ends passes its slot to
+    the oldest waiting job, so a new job cannot take it first. A waiting job is
+    dropped, never run, once the pool is shut down. The threads are daemons
+    because a job can wait on a backend stream that never ends, and such a job
+    must not hold the process open at exit, which the threads of a
+    ``ThreadPoolExecutor`` do.
     """
 
     def __init__(self, workers: int, name: str):
-        self._slots = threading.Semaphore(workers)
+        self._free = workers
+        self._waiting: deque = deque()  # one event for each job, oldest first
         self._name = name
-        self._closed = threading.Event()
+        self._closed = False
+        self._lock = threading.Lock()
 
     def submit(self, fn: Callable[[], None]) -> None:
-        if self._closed.is_set():
-            raise RuntimeError("cannot schedule new jobs after shutdown")
-        threading.Thread(target=self._run, args=(fn,), name=self._name,
-                         daemon=True).start()
+        turn = threading.Event()
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("cannot schedule new jobs after shutdown")
+            if self._free:
+                self._free -= 1
+                turn.set()
+            else:
+                self._waiting.append(turn)
+        try:
+            threading.Thread(target=self._run, args=(fn, turn), name=self._name,
+                             daemon=True).start()
+        except RuntimeError:  # the system has no thread left
+            with self._lock:
+                waits = turn in self._waiting
+                if waits:
+                    self._waiting.remove(turn)
+            if not waits:
+                self._pass_slot()
+            raise
 
-    def _run(self, fn: Callable[[], None]) -> None:
-        with self._slots:
-            if not self._closed.is_set():
+    def _run(self, fn: Callable[[], None], turn: threading.Event) -> None:
+        turn.wait()
+        try:
+            if not self._closed:
                 fn()
+        finally:
+            self._pass_slot()
+
+    def _pass_slot(self) -> None:
+        with self._lock:
+            if self._waiting:
+                self._waiting.popleft().set()
+            else:
+                self._free += 1
 
     def shutdown(self, wait: bool = True, cancel_futures: bool = False) -> None:
         """Refuse new jobs and drop the ones still waiting for a worker.
-        Running jobs are not interrupted, and never waited for.
-
-        The extra release wakes one waiter. It sees the closed flag, drops its
-        job, and its own release wakes the next, in arrival order."""
-        self._closed.set()
-        self._slots.release()
+        Running jobs are not interrupted, and never waited for."""
+        with self._lock:
+            self._closed = True
+            while self._waiting:
+                self._waiting.popleft().set()
 
 
 @dataclass
