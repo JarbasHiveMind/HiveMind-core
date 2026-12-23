@@ -7,44 +7,77 @@ verify: hivemind-core add-client --help >/dev/null 2>&1 && hivemind-core listen 
 see: docs/index.md
 -->
 
-HiveMind-core is the hub of a [HiveMind](https://github.com/JarbasHiveMind) network. Satellites, bridges and other hubs connect to it. The hub authenticates each connection with a Noise handshake, checks each message against a per-client whitelist and a policy chain, and passes the message to an agent such as [OpenVoiceOS](https://github.com/OpenVoiceOS). Plugins supply the transport, the agent, the binary handler and the client database.
+HiveMind-core is the server of a [HiveMind](https://github.com/JarbasHiveMind) network. Satellites, bridges and other servers connect to it. The server authenticates each connection with a Noise handshake, checks each message against a per-client whitelist and a policy chain, and passes the message to an agent such as [OpenVoiceOS](https://github.com/OpenVoiceOS). Plugins supply the transport, the agent, the binary handler and the client database.
 
 ## Install
 
+Install the prerelease. The stable 4.0.0 does not start with the current `bitstring` library: each command fails with `ImportError: cannot import name 'BitStream'`.
+
 ```bash
-uv pip install --prerelease=allow hivemind-core
+uv venv
+. .venv/bin/activate
+uv pip install --prerelease=allow hivemind-core hivemind-persona-agent-plugin ovos-solver-failure-plugin
+```
+
+With `pip`:
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+pip install --pre hivemind-core hivemind-persona-agent-plugin ovos-solver-failure-plugin
 ```
 
 ## Quickstart
 
-Add a client and grant it the message types that it sends:
+This quickstart uses the persona agent. It needs no account, no network service and no OpenVoiceOS. Its `ovos-solver-failure-plugin` answers each question with an error sentence, which shows that the full path works.
 
-```text
-$ hivemind-core add-client --name kitchen --allow ovos.utterance.handle --allow recognizer_loop:utterance
-Database backend: SQLiteDB
-Credentials added to database!
-
-Node ID: 1
-Admin Privileges: False
-Friendly Name: kitchen
-Access Key: 0123456789abcdef0123456789abcdef
-Password: correct-horse-battery-staple-91
-Allowed Message Types: ovos.utterance.handle, recognizer_loop:utterance
-```
-
-This output comes from a run with `--access-key` and `--password` set. Without them, the hub makes random values. Give the access key and the password to the satellite, then start the hub:
+Set the agent. This command replaces an existing `server.json`:
 
 ```bash
+mkdir -p ~/.config/hivemind-core
+cat > ~/.config/hivemind-core/server.json <<'EOF'
+{
+  "agent_protocol": {
+    "module": "hivemind-persona-agent-plugin",
+    "hivemind-persona-agent-plugin": {
+      "persona": {"name": "MyAssistant", "solvers": ["ovos-solver-failure-plugin"]}
+    }
+  }
+}
+EOF
+```
+
+Add a client, grant it the message types that it sends, and start the server. A new client is denied on each message until you run `allow-msg`. The `1` is the Node ID that `add-client` prints.
+
+```bash
+hivemind-core add-client --name kitchen
+hivemind-core allow-msg ovos.utterance.handle recognizer_loop:utterance 1
 hivemind-core listen
 ```
 
-The hub listens for WebSocket connections on port 5678 and connects to the OpenVoiceOS message bus on `127.0.0.1:8181`.
+Open a second terminal in the same folder. Put the access key and the password that `add-client` printed in place of `ACCESS_KEY` and `PASSWORD`:
+
+```bash
+. .venv/bin/activate
+hivemind-client --app kitchen set-identity --key ACCESS_KEY --password PASSWORD --host 127.0.0.1 --port 5678 --siteid kitchen
+hivemind-client --app kitchen terminal
+```
+
+Type a question and press Enter. The answer comes after the next prompt:
+
+```text
+== connected to HiveMind
+Utterance:what time is it
+Utterance:>  critical error, brain not available
+```
+
+[Install and run a server](docs/install-and-run.md) explains each step, a client on a second machine, OpenVoiceOS as the agent, and what to do when a question gets no answer.
 
 ## Documentation
 
 | Page | Contents |
 | :--- | :--- |
-| [Install and run a hub](docs/install-and-run.md) | install, first client, start, files |
+| [Install and run a server](docs/install-and-run.md) | install, first client, start, files |
 | [Add and manage clients](docs/clients.md) | the `hivemind-core` CLI |
 | [Configuration reference](docs/configuration.md) | each key of `server.json` |
 | [Security model](docs/security.md) | Noise handshake, key pin, rate limit, inbound gates |

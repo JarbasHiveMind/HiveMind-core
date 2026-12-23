@@ -1,13 +1,13 @@
 # Plugins
 <!-- agent-hint
-covers: the four plugin types of the hub (network, agent, binary, database), how to list, install and select them
+covers: the four plugin types of the server (network, agent, binary, database), how to list, install and select them
 source: hivemind_core/service.py:get_agent_protocol, hivemind_core/service.py:get_binary_protocol, hivemind_core/service.py:HiveMindService.run, hivemind_core/database.py, hivemind_core/config.py:_DEFAULT
 generated: no
 verify: python3 -c "import sys; from hivemind_plugin_manager import HiveMindPluginTypes as T; doc=open('docs/plugins.md').read(); sys.exit(0 if all(t.value in doc for t in T) else 1)"
 see: troubleshooting.md
 -->
 
-The hub has no transport, agent or storage of its own. Plugins supply each of them. This page shows how to list the installed plugins and how to select one in `server.json`.
+The server has no transport, agent or storage of its own. Plugins supply each of them. This page shows how to list the installed plugins and how to select one in `server.json`.
 
 ## Example
 
@@ -32,10 +32,10 @@ hivemind.policy ['hivemind-deny-all-policy', 'hivemind-message-type-acl-policy',
 
 ## Steps
 
-1. Install the plugin package in the environment of the hub, for example `uv pip install --prerelease=allow hivemind-http-protocol`.
+1. Activate the virtual environment of the server and install the plugin package, for example `uv pip install --prerelease=allow hivemind-http-protocol`.
 2. Run the script above and find the entry point name of the plugin.
 3. Put the name in the `server.json` block of its type (see the table below).
-4. Restart the hub. The log names each plugin that loads, for example `Network protocol: HiveMindWebsocketProtocol`.
+4. Restart the server. The log names each plugin that loads, for example `Network protocol: HiveMindWebsocketProtocol`.
 
 ## Reference
 
@@ -49,7 +49,7 @@ hivemind.policy ['hivemind-deny-all-policy', 'hivemind-message-type-acl-policy',
 
 ### Network plugins
 
-A network plugin listens for clients and carries HiveMind messages. The hub can run more than one at a time: each key of `network_protocol` starts one transport, with the key value as its settings.
+A network plugin listens for clients and carries HiveMind messages. The server can run more than one at a time: each key of `network_protocol` starts one transport, with the key value as its settings.
 
 ```json
 "network_protocol": {
@@ -60,12 +60,12 @@ A network plugin listens for clients and carries HiveMind messages. The hub can 
 
 | Package | Entry point name |
 | :--- | :--- |
-| `hivemind-websocket-protocol` (dependency of the hub) | `hivemind-websocket-plugin` |
+| `hivemind-websocket-protocol` (dependency of the server) | `hivemind-websocket-plugin` |
 | `hivemind-http-protocol` | `hivemind-http-plugin` |
 
 ### Agent plugins
 
-The agent plugin receives the messages that pass the policy chain and sends the answers back. The hub runs one agent. `module` names it, and the key with the same name holds its settings:
+The agent plugin receives the messages that pass the policy chain and sends the answers back. The server runs one agent. `module` names it, and the key with the same name holds its settings:
 
 ```json
 "agent_protocol": {
@@ -74,11 +74,11 @@ The agent plugin receives the messages that pass the policy chain and sends the 
 }
 ```
 
-`hivemind-ovos-agent-plugin` connects to an OpenVoiceOS message bus. Other agent packages, such as `hivemind-persona-agent-plugin`, document their own settings. With an agent that is not OpenVoiceOS, remove `hivemind-ovos-agent-policy` from `policy.chain`.
+`hivemind-ovos-agent-plugin` connects to an OpenVoiceOS message bus. `hivemind-persona-agent-plugin` answers from an [ovos-persona](https://github.com/OpenVoiceOS/ovos-persona) and needs no OpenVoiceOS. [Install and run a server](install-and-run.md) shows its install and a configuration that needs no account. `hivemind-ovos-agent-policy` acts only on OpenVoiceOS session data, so you can remove it from `policy.chain` with another agent.
 
 ### Binary plugins
 
-A binary plugin handles binary payloads from clients, for example audio. With `"module": null`, the hub uses `BinaryDataHandlerProtocol`, which does nothing with the payloads. Satellites that stream audio need a binary plugin such as `hivemind-audio-binary-protocol`:
+A binary plugin handles binary payloads from clients, for example audio. With `"module": null`, the server uses `BinaryDataHandlerProtocol`, which does nothing with the payloads. Satellites that stream audio need a binary plugin such as `hivemind-audio-binary-protocol`:
 
 ```json
 "binary_protocol": {
@@ -91,12 +91,12 @@ Binary payloads also pass the policy chain. A client with an empty `allowed_type
 
 ### Database plugins
 
-A database plugin stores the client rows. The `hivemind-core` CLI and the hub read the same `database` block.
+A database plugin stores the client rows. The `hivemind-core` CLI and the server read the same `database` block.
 
 | Package | Entry point name |
 | :--- | :--- |
-| `hivemind-sqlite-database` (dependency of the hub) | `hivemind-sqlite-db-plugin` |
-| `hivemind-json-db-plugin` (dependency of the hub) | `hivemind-json-db-plugin` |
+| `hivemind-sqlite-database` (dependency of the server) | `hivemind-sqlite-db-plugin` |
+| `hivemind-json-db-plugin` (dependency of the server) | `hivemind-json-db-plugin` |
 | `hivemind-redis-database` | `hivemind-redis-db-plugin` |
 
 To change the backend, copy the clients first, then change `database.module`:
