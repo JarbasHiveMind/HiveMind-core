@@ -1,5 +1,13 @@
 # Changelog
 
+## [5.4.11a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.11a1) (2026-12-23)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.10a1...5.4.11a1)
+
+**Merged pull requests:**
+
+- fix: a revoke covers every row of an access key, and migrate-db keeps the target [\#460](https://github.com/JarbasHiveMind/HiveMind-core/pull/460) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [5.4.10a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.10a1) (2026-12-23)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.9a1...5.4.10a1)
@@ -365,7 +373,6 @@
 
 - Guarantee each shutdown action independently [\#353](https://github.com/JarbasHiveMind/HiveMind-core/pull/353) ([goldyfruit](https://github.com/goldyfruit))
 - fix: keep the tests out of the developer's own XDG data directory [\#351](https://github.com/JarbasHiveMind/HiveMind-core/pull/351) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
-- fix: a failed v3 handshake is not an invalid access key [\#350](https://github.com/JarbasHiveMind/HiveMind-core/pull/350) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
 
 ## [5.2.2a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.2.2a1) (2026-09-14)
 
