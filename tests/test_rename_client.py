@@ -26,6 +26,10 @@ class _DB:
 
     def update_item(self, client):
         self.updated.append(client)
+        return True
+
+    def commit(self):
+        return True
 
 
 def _client(**kw):

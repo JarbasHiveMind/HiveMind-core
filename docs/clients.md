@@ -26,6 +26,8 @@ Allowed Message Types: ovos.utterance.handle, recognizer_loop:utterance
 
 The commands also write log lines to the terminal. The examples on this page omit them.
 
+A command that cannot save its change prints `Error: the database did not save the change` and exits with code 1.
+
 ## Steps
 
 ### Add a client
