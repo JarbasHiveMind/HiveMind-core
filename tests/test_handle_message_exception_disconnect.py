@@ -72,3 +72,26 @@ def test_handler_exception_on_wire_message_still_disconnects():
     mock_log.exception.assert_called_once()
     logged_text = mock_log.exception.call_args[0][0]
     assert "bus handler" in logged_text
+
+
+def test_a_route_that_is_not_a_list_does_not_raise():
+    proto = _make_protocol()
+    client = _make_client()
+
+    proto.handle_message(HiveMessage(
+        HiveMessageType.BUS, payload=Message("speak"), route="text"), client)
+
+    assert client.disconnect.call_args.args[0] == 1011
+
+
+def test_a_wrong_hop_is_refused_before_a_handler_reads_it():
+    proto = _make_protocol()
+    client = _make_client()
+    ping = HiveMessage(HiveMessageType.PING, {"flood_id": "f1", "peer": "sat"})
+
+    proto.handle_message(HiveMessage(
+        HiveMessageType.PROPAGATE, ping, route=[{"source": [1]}]), client)
+
+    client.disconnect.assert_not_called()
+    denied = client.send.call_args.args[0].payload
+    assert denied.data["code"] == "malformed_payload"

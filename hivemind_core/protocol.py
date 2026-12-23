@@ -219,6 +219,25 @@ def _handshake_failure_text(exc: BaseException) -> str:
     return f"{name}: {text}" if text else name
 
 
+def _check_route(route) -> None:
+    """Refuse a ``route`` (HIVEMIND-MSG-1 §5.1) that a handler can not read.
+
+    A hop that is not an object or has no ``source`` is not refused:
+    ``HiveMessage.route`` leaves it out.
+    """
+    if not isinstance(route or [], list):
+        raise MalformedFrameError("route must be a list")
+    for hop in route or []:
+        if not isinstance(hop, dict):
+            continue
+        targets = hop.get("targets") or []
+        if not isinstance(targets, list):
+            raise MalformedFrameError("the targets of a hop must be a list")
+        # the hive map uses these names as keys
+        if any(isinstance(peer, (list, dict)) for peer in [hop.get("source"), *targets]):
+            raise MalformedFrameError("a peer in a hop must be a string")
+
+
 def close_connection(client, code: int, reason: str) -> None:
     """Close *client* with a code, on a transport that may not take one.
 
@@ -826,6 +845,9 @@ class HiveMindClientConnection:
         try:
             if isinstance(frame, bytes):
                 message = decode_bitstring(frame)
+                if message.msg_type != HiveMessageType.BINARY:
+                    # a binary frame has the route of the message in its payload
+                    _check_route(message.as_dict["payload"].get("route"))
             else:
                 if isinstance(frame, str):
                     frame = json.loads(frame)
@@ -841,6 +863,8 @@ class HiveMindClientConnection:
                     raise MalformedFrameError(
                         f"{frame['msg_type']} payload must be a JSON object "
                         f"(HIVEMIND-MSG-1 §4)")
+                # on the frame, because HiveMessage.route shows only usable hops
+                _check_route(frame.get("route"))
                 message = HiveMessage(**frame)
         except (ValueError, TypeError, RecursionError) as e:
             if isinstance(frame, bytes):
@@ -2191,11 +2215,6 @@ class HiveMindListenerProtocol:
 
         LOG.debug(f"message: {message}")
 
-        # update internal peer ID
-        message.update_source_peer(client.peer)
-
-        message.update_hop_data()
-
         # A handler exception must not propagate into the transport: the
         # websocket layer (and every other transport built on top of this
         # dispatcher) aborts the raw connection with no close frame on an
@@ -2206,6 +2225,11 @@ class HiveMindListenerProtocol:
         # handler fault gets the same treatment here, once, at the fan-out
         # shared by every transport.
         try:
+            # update internal peer ID
+            message.update_source_peer(client.peer)
+
+            message.update_hop_data()
+
             if message.msg_type == HiveMessageType.HANDSHAKE:
                 self.handle_handshake_message(message, client)
             elif message.msg_type == HiveMessageType.HELLO:
@@ -2270,6 +2294,7 @@ class HiveMindListenerProtocol:
         while isinstance(node, HiveMessage):
             if node.msg_type != HiveMessageType.BINARY:
                 node.as_dict
+            _check_route(node.route)
             payload = node.payload
             if node.msg_type == HiveMessageType.PING:
                 # the flood caches and the hive map use both as keys
