@@ -600,10 +600,13 @@ class HiveMindClientConnection:
                     first_chunk_size=CHUNK_SIZE if self.polled else None)
                 return
 
-            # No v3 Noise session yet: only HELLO and HANDSHAKE are ever sent
-            # here, in the clear, since they precede key establishment. Every
-            # other message type only reaches a peer once the Noise transport
-            # above exists (HIVEMIND-CRYPTO-1 §3.4).
+            # No Noise session: the peer did not prove that it knows the
+            # password, and nothing encrypts this frame. Only the two types
+            # that establish the session may leave (HIVEMIND-CRYPTO-1 §3.5).
+            if message.msg_type not in _KEY_EXCHANGE_TYPES:
+                LOG.warning(f"not sending a {message.msg_type} message to "
+                            f"{self.peer}: its handshake is not complete")
+                return
             payload = plaintext if plaintext is not None else message.serialize()
             _log.debug("sent unencrypted (pre-handshake)!")
             self.send_msg(payload, is_bin)
@@ -2796,7 +2799,17 @@ class HiveMindListenerProtocol:
         Processes a HELLO message from a client to synchronize session data and register the client.
         
         Updates the client's session, site ID, and public key based on the message payload, and adds the client to the active clients registry.
+
+        Only a HELLO inside the Noise session does this. ``self.clients`` holds the members of the mesh, and routing, broadcasts and agent replies read it.
         """
+        if client.noise_transport is None:
+            # An access key identifies a client and proves nothing, so a HELLO
+            # in the clear registers no connection, sets no session and pins
+            # no key. It is legal (HIVEMIND-CRYPTO-1 §3.5) and an MQTT
+            # satellite opens its connection with one, so the connection stays.
+            LOG.debug(f"ignoring a HELLO from {client.peer}: its handshake is "
+                      f"not complete")
+            return
         LOG.debug("client Hello received, syncing personal session data")
         payload = message.payload
         if "session" in payload:

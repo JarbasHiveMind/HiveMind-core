@@ -55,6 +55,7 @@ def _make_client(protocol, is_admin=False, key="test-key", name="test-client",
     client.name = name
     client.is_admin = is_admin
     client.allowed_types = ["recognizer_loop:utterance"]
+    client.noise_transport = MagicMock()  # the handshake is complete
     return client
 
 
