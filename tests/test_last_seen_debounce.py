@@ -43,7 +43,7 @@ def _client(peer="peer", key="access-key"):
     return SimpleNamespace(
         disconnect=MagicMock(),
         noise_transport=MagicMock(),  # the handshake is complete
-        admitted=True,
+        reported=True,
         key=key,
         peer=peer,
         # one lookup for each forced read, as a connection that knows its row

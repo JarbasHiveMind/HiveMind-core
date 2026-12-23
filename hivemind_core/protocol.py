@@ -411,7 +411,7 @@ class HiveMindClientConnection:
     disconnected: bool = field(default=False, init=False, repr=False)
     # set while the plugins and the agent bus count this connection as a client:
     # from the end of its handshake until its disconnect is reported
-    admitted: bool = field(default=False, init=False, repr=False)
+    reported: bool = field(default=False, init=False, repr=False)
     # exact payloads of the cleartext HELLO + parameter HANDSHAKE sent to this
     # client, retained for Noise prologue binding (CRYPTO-1 §3.3)
     _hello_payload: Optional[dict] = field(default=None, init=False, repr=False)
@@ -1860,11 +1860,13 @@ class HiveMindListenerProtocol:
 
     def handle_client_disconnected(self, client: HiveMindClientConnection):
         client.disconnected = True
+        # taken first: ``client.disconnect()`` below can call this method again
+        reported, client.reported = client.reported, False
         if client.noise_handshake is not None and client.noise_transport is None:
             # gone between Noise message 2 and the end of the handshake: a
             # wrong password fails on the initiator, so this is the failure
             self._record_handshake_failure(client)
-        if client.admitted:
+        if reported:
             try:
                 self.callbacks.on_disconnect(client)
             except:
@@ -1912,9 +1914,8 @@ class HiveMindListenerProtocol:
                         if peer == client.peer]:
                 self._outstanding_queries.pop(qid, None)
         client.disconnect()
-        if not client.admitted:
+        if not reported:
             return
-        client.admitted = False
         context = {"source": client.peer}
         # The disconnect notification carries the same Layer-1 session the
         # bus saw for this connection: translated for non-admins, raw for
@@ -2725,7 +2726,9 @@ class HiveMindListenerProtocol:
     def _announce_client(self, client: HiveMindClientConnection):
         """Report a client to the plugins and on the agent bus. Its handshake is
         complete: an access key alone proves nothing."""
-        client.admitted = True
+        if client.disconnected:
+            return  # closed from another thread during the handshake
+        client.reported = True
         try:
             self.callbacks.on_connect(client)
         except:
