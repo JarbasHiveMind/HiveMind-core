@@ -3,6 +3,7 @@ import base64
 import json
 import os
 import struct
+import time
 
 import pytest
 import websocket
@@ -47,5 +48,9 @@ def test_a_hello_with_a_wrong_route_is_refused_and_the_next_client_is_served(
         useragent="kitchen", self_signed=False, identity=identity)
     client.connect(site_id="kitchen")
     client.wait_for_handshake(timeout=15)
+    # the server counts the client when its last handshake message arrives
+    deadline = time.monotonic() + 15
+    while not master.hm_protocol.clients and time.monotonic() < deadline:
+        time.sleep(0.05)
     assert len(master.hm_protocol.clients) == 1
     client.close()
