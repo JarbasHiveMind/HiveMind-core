@@ -52,9 +52,14 @@ class _DB:
 
     def update_item(self, client):
         self.updated.append(client)
+        return True
+
+    def commit(self):
+        return True
 
     def delete_client(self, api_key):
         self.deleted.append(api_key)
+        return True
 
 
 def _client(**kw):
