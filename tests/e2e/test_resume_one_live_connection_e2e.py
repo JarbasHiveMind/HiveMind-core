@@ -359,7 +359,7 @@ def test_a_transport_that_cannot_ask_counts_as_alive(master, satellites):
 
 
 def test_an_access_key_alone_asks_nothing_and_resumes_nothing(master, satellites):
-    """HELLO is accepted in the clear, before the handshake proved a key."""
+    """A HELLO in the clear is legal, and it proves no key."""
     a = satellites()
     peer = a.peer
     question = Question(a._connection)

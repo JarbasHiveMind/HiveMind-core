@@ -2876,7 +2876,7 @@ class HiveMindListenerProtocol:
             if client._closed:
                 return
             if not client._identity_settled:
-                client._identity_settled = client.noise_transport is not None
+                client._identity_settled = True
                 if namespace and self._durable_holder(namespace) is None:
                     client._durable_namespace = namespace
                     client._peer_suffix = ""

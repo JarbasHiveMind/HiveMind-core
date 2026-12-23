@@ -34,13 +34,11 @@ def _protocol(client_id=7, public_key="node-A", pin=PINNED):
 
 
 def _connect(protocol, noise_key=PINNED, session_id="kitchen"):
-    """A connection that sent HELLO after a handshake with ``noise_key``, or
-    before any handshake when it is None."""
+    """A connection that sent HELLO after a handshake with ``noise_key``."""
     client = HiveMindClientConnection(
         key="access-key", name="sat", send_msg=MagicMock(), disconnect=MagicMock(),
         handshake=MagicMock(), hm_protocol=protocol)
-    if noise_key is not None:
-        client.noise_transport = MagicMock(remote_static_key=noise_key)
+    client.noise_transport = MagicMock(remote_static_key=noise_key)
     protocol.handle_hello_message(
         HiveMessage(HiveMessageType.HELLO,
                     {"session": Session(session_id).serialize()}), client)
@@ -88,18 +86,6 @@ def test_an_unproven_key_gets_no_durable_identity(noise_key, pin):
     assert not _is_durable(client)
     assert client.peer != "sat::kitchen"
     assert protocol.clients == {client.peer: client}
-
-
-def test_a_hello_before_the_handshake_does_not_decide():
-    protocol = _protocol()
-    client = _connect(protocol, noise_key=None)
-    client.noise_transport = MagicMock(remote_static_key=PINNED)
-    protocol.handle_hello_message(
-        HiveMessage(HiveMessageType.HELLO, {"session": {"session_id": "kitchen"}}),
-        client)
-
-    assert _is_durable(client)
-    assert protocol.clients == {"sat::kitchen": client}
 
 
 def test_a_connection_that_sent_no_hello_is_private():
