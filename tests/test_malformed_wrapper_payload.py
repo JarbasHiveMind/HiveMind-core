@@ -14,6 +14,7 @@ handler because a peer sent a bad frame. The node rejects the frame with the
 same ``hive.policy.denied`` shape used for every other refused message, and
 stays up.
 """
+import json
 import unittest
 from unittest.mock import MagicMock
 
@@ -183,6 +184,70 @@ class TestMalformedFrameOnTheWire(unittest.TestCase):
                '"data":{"utterances":["hi"]},"context":{}}}')
         client = self._handle(raw)
         self.assertNotIn("malformed_payload", _sent(client))
+
+
+class TestNestedPayloadOfAWrongType(unittest.TestCase):
+    """A type that is not rebuilt, such as PING, returns its payload as stored.
+    Inside a wrapper it must be refused as it is without one."""
+
+    def _receive(self, frame, protocol=None):
+        protocol = protocol or _make_protocol()
+        client = _make_client(protocol)
+        other = _make_client(protocol)
+        other.name = "other"
+        protocol.clients = {client.peer: client, other.peer: other}
+        client.noise_transport.decrypt_frame.return_value = json.dumps(frame)
+        protocol.handle_message(client.decode(b"noise-frame"), client)
+        return client, other
+
+    def _assert_dropped(self, frame):
+        client, other = self._receive(frame)
+        self.assertIn("malformed_payload", _sent(client))
+        client.disconnect.assert_not_called()
+        other.send_msg.assert_not_called()
+
+    def test_a_payload_that_is_not_an_object(self):
+        for wrapper in WRAPPER_TYPES:
+            for inner in ("ping", "rendezvous", "intercom"):
+                for payload in ([1], [], 7, True):
+                    nested = {"msg_type": inner, "payload": payload}
+                    with self.subTest(wrapper=wrapper, nested=nested):
+                        self._assert_dropped(
+                            {"msg_type": wrapper, "payload": nested})
+
+    def test_a_payload_two_levels_down(self):
+        self._assert_dropped(
+            {"msg_type": "propagate", "payload": {
+                "msg_type": "escalate", "payload": {
+                    "msg_type": "ping", "payload": [1]}}})
+
+    def test_a_ping_id_that_can_not_be_a_key(self):
+        for field in ("flood_id", "peer"):
+            for value in ([1], {"a": 1}):
+                ping = {"flood_id": "f1", "peer": "sat", field: value}
+                with self.subTest(ping=ping):
+                    self._assert_dropped(
+                        {"msg_type": "propagate", "payload": {
+                            "msg_type": "ping", "payload": ping}})
+
+    def test_a_good_ping_is_forwarded(self):
+        client, other = self._receive(
+            {"msg_type": "propagate", "payload": {
+                "msg_type": "ping", "payload": {
+                    "flood_id": "f1", "peer": "sat", "site_id": "kitchen",
+                    "timestamp": 1.0}}})
+        self.assertNotIn("malformed_payload", _sent(client))
+        client.disconnect.assert_not_called()
+        self.assertIn("f1", _sent(other))
+
+    def test_a_revoked_client_that_sends_only_malformed_messages_is_closed(self):
+        protocol = _make_protocol()
+        protocol.db.get_client_by_api_key.return_value.api_key = "revoked"
+        protocol.db.get_client_by_api_key.return_value.client_id = 1
+        client, _ = self._receive({"msg_type": "query", "payload": [1]}, protocol)
+        client.disconnect.assert_called_once_with(1008, "invalid api key")
+        self.assertEqual([r["reason"] for r in protocol.get_recent_rejections()],
+                         ["client_revoked"])
 
 
 class TestGuardRunsBeforeTheDebugLog(unittest.TestCase):

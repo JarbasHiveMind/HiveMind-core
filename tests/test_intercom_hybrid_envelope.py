@@ -12,6 +12,7 @@ someone else without opening it.
 Both envelope shapes are pinned here. The plain-RSA shape stays accepted so an
 existing peer that speaks it keeps working.
 """
+import json
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -117,6 +118,25 @@ class TestHybridEnvelope:
 
         assert node.handle_intercom_message(msg, _client()) is True
         assert dispatched, "plain-RSA INTERCOM must still be accepted"
+
+
+    def test_a_malformed_message_inside_is_dropped(self, tmp_path):
+        """The sender is authentic, but the PING inside has a list as payload."""
+        node_key, node_pub = _keypair()
+        sender_key, sender_pub = _keypair()
+        node = _node(node_key, node_pub, sender_pub, tmp_path)
+        node.handle_propagate_message = MagicMock()
+        body = json.dumps({"msg_type": "propagate", "payload": {
+            "msg_type": "ping", "payload": [1]}})
+        msg = HiveMessage(HiveMessageType.INTERCOM, target_pubkey=node_pub,
+                          payload=hybrid_encrypt(node_pub, body, sign_key=sender_key))
+        client = _client()
+
+        assert node.handle_intercom_message(msg, client) is True
+
+        node.handle_propagate_message.assert_not_called()
+        denied = client.send.call_args.args[0].payload
+        assert denied.data["code"] == "malformed_payload"
 
 
 class TestPlainRsaEnvelopeStillAccepted:
