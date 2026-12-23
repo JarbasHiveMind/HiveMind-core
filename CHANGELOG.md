@@ -1,5 +1,13 @@
 # Changelog
 
+## [5.4.10a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.10a1) (2026-12-23)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.9a1...5.4.10a1)
+
+**Merged pull requests:**
+
+- fix: use the rights of a database row only for its own access key [\#459](https://github.com/JarbasHiveMind/HiveMind-core/pull/459) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [5.4.9a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.9a1) (2026-12-23)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.8a1...5.4.9a1)
@@ -313,10 +321,6 @@
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.2.7a2...5.2.8a1)
 
-**Merged pull requests:**
-
-- fix: name the connection as well as the client on lifecycle events [\#348](https://github.com/JarbasHiveMind/HiveMind-core/pull/348) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
-
 ## [5.2.7a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.2.7a2) (2026-09-18)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.2.7a1...5.2.7a2)
@@ -366,10 +370,6 @@
 ## [5.2.2a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.2.2a1) (2026-09-14)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.2.1a1...5.2.2a1)
-
-**Merged pull requests:**
-
-- fix: register invalid\_authorization as a rejection reason [\#347](https://github.com/JarbasHiveMind/HiveMind-core/pull/347) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
 
 ## [5.2.1a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.2.1a1) (2026-09-14)
 
@@ -661,15 +661,15 @@
 
 ## [4.10.12a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.10.12a1) (2026-08-02)
 
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.10.10a1...4.10.12a1)
-
-## [4.10.10a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.10.10a1) (2026-08-02)
-
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.10.11a1...4.10.10a1)
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.10.11a1...4.10.12a1)
 
 ## [4.10.11a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.10.11a1) (2026-08-02)
 
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.10.9a2...4.10.11a1)
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.10.10a1...4.10.11a1)
+
+## [4.10.10a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.10.10a1) (2026-08-02)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.10.9a2...4.10.10a1)
 
 ## [4.10.9a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.10.9a2) (2026-08-02)
 
