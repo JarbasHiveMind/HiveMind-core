@@ -44,6 +44,7 @@ def _make_client(protocol):
     client.allowed_types = ["recognizer_loop:utterance"]
     # an established Noise session that hands the plaintext to send_msg
     client.noise_transport = MagicMock()
+    client.reported = True
     client.noise_transport.send_message.side_effect = (
         lambda payload, raw_send, **_: raw_send(payload))
     return client
@@ -106,16 +107,12 @@ class TestBackendUnavailable(unittest.TestCase):
 
         client.disconnect.assert_called_once()
 
-    def test_new_client_survives_a_dead_backend(self):
+    def test_a_finished_handshake_survives_a_dead_backend(self):
         protocol = _make_protocol()
         client = _make_client(protocol)
-        # a v3-capable connection (password present) so handle_new_client runs
-        # the full HELLO/HANDSHAKE path rather than the sub-v3 rejection
-        client.pswd_handshake = MagicMock()
-        client.handshake = MagicMock(pubkey="PUB")
 
-        with patch("hivemind_core.protocol.NOISE_SUPPORTED", True):
-            protocol.handle_new_client(client)  # must not raise
+        with patch("hivemind_core.protocol.NoiseTransport"):
+            protocol._finish_noise_handshake(client)  # must not raise
 
         # the unreachable bus was tried, and the handler carried on
         protocol.agent_protocol.get_bus.assert_called_once_with(client)

@@ -1,5 +1,17 @@
 # Changelog
 
+## [5.4.9a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.9a1) (2026-12-23)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.8a1...5.4.9a1)
+
+**Fixed bugs:**
+
+- on\_connect and hive.client.connect fire before the handshake [\#444](https://github.com/JarbasHiveMind/HiveMind-core/issues/444)
+
+**Merged pull requests:**
+
+- fix: report a client to the plugins when its handshake is complete [\#451](https://github.com/JarbasHiveMind/HiveMind-core/pull/451) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [5.4.8a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.8a1) (2026-12-23)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.7a1...5.4.8a1)
@@ -362,10 +374,6 @@
 ## [5.2.1a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.2.1a1) (2026-09-14)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.2.0a1...5.2.1a1)
-
-**Merged pull requests:**
-
-- fix\(noise\): short pin-mismatch close reason, no access key in the log [\#345](https://github.com/JarbasHiveMind/HiveMind-core/pull/345) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
 
 ## [5.2.0a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.2.0a1) (2026-09-13)
 
