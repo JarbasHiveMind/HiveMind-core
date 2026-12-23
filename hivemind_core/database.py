@@ -93,8 +93,24 @@ class ClientDatabase:
         )
         return self.db.add_item(user)
 
-    def update_item(self, client: Client):
-        self.db.update_item(client)
+    def update_item(self, client: Client) -> bool:
+        """Returns False, and logs an error, when the backend refused it."""
+        written = self.db.update_item(client)
+        if not written:
+            LOG.error(f"the database did not update client {client.client_id}")
+        return written
+
+    def commit(self) -> bool:
+        """Save the changes. Returns False, and logs an error, when the
+        backend could not."""
+        try:
+            saved = self.db.commit()
+        except Exception as e:
+            LOG.error(f"the database did not save its changes: {e}")
+            return False
+        if not saved:
+            LOG.error("the database did not save its changes")
+        return saved
 
     def total_clients(self) -> int:
         return len(self.db)
@@ -108,7 +124,4 @@ class ClientDatabase:
 
     def __exit__(self, _type, value, traceback):
         """Commits changes and Closes the session"""
-        try:
-            self.db.commit()
-        except Exception as e:
-            LOG.error(e)
+        self.commit()
