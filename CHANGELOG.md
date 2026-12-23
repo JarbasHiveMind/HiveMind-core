@@ -1,5 +1,13 @@
 # Changelog
 
+## [5.4.14a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.14a1) (2026-12-23)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.13a1...5.4.14a1)
+
+**Merged pull requests:**
+
+- fix: drop a message with a malformed route [\#471](https://github.com/JarbasHiveMind/HiveMind-core/pull/471) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [5.4.13a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.13a1) (2026-12-23)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.12a1...5.4.13a1)
@@ -367,10 +375,6 @@
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.2.5a1...5.2.6a1)
 
-**Merged pull requests:**
-
-- fix: give each event loop its own view of a shared PSK derivation [\#358](https://github.com/JarbasHiveMind/HiveMind-core/pull/358) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
-
 ## [5.2.5a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.2.5a1) (2026-09-16)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.2.4a2...5.2.5a1)
@@ -601,15 +605,15 @@
 
 ## [4.12.4a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.12.4a1) (2026-08-10)
 
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.12.2a1...4.12.4a1)
-
-## [4.12.2a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.12.2a1) (2026-08-10)
-
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.12.3a1...4.12.2a1)
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.12.3a1...4.12.4a1)
 
 ## [4.12.3a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.12.3a1) (2026-08-10)
 
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.12.1a1...4.12.3a1)
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.12.2a1...4.12.3a1)
+
+## [4.12.2a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.12.2a1) (2026-08-10)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.12.1a1...4.12.2a1)
 
 ## [4.12.1a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.12.1a1) (2026-08-10)
 
