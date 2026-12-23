@@ -220,7 +220,8 @@ def test_thin_control_message_does_not_clobber_baseline_location():
                                      "timezone": {"code": "Europe/Berlin"}}
 
     db = MagicMock()
-    db.get_client_by_api_key.return_value = MagicMock(is_admin=False)
+    db.get_client_by_api_key.return_value = MagicMock(
+        api_key="k", is_admin=False)
     agent = MagicMock()
     agent.bus = MagicMock()
     agent.get_bus.return_value = agent.bus

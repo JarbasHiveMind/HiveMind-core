@@ -205,6 +205,7 @@ class TestPersistedKey(unittest.TestCase):
         with patch.object(protocol_module, "derive_psk", return_value=PSK):
             self.protocol.noise_psk(PASSWORD, _make_client(self.protocol))
         other_row = _Row()
+        other_row.api_key = "other-api-key"
         self.protocol.db.row = other_row
         other = _make_client(self.protocol)
         other.key = "other-api-key"

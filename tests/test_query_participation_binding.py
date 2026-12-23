@@ -294,7 +294,7 @@ def test_disconnect_purges_entries_bound_to_that_connection():
     agent.get_bus.return_value = MagicMock()
     agent.callbacks = MagicMock()
 
-    db_user = MagicMock()
+    db_user = MagicMock(api_key="test-key")
     db_user.allowed_types = ["recognizer_loop:utterance"]
     db_user.is_admin = False
     db = MagicMock()

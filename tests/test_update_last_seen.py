@@ -49,7 +49,7 @@ def test_missing_key_does_not_crash():
 
 
 def test_present_key_updates_last_seen():
-    user = MagicMock(last_seen=-1)
+    user = MagicMock(last_seen=-1, api_key="good-key")
     db = _mock_db(user)
     proto = _make_protocol(db)
     client = _make_client(proto, "good-key")

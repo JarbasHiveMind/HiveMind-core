@@ -22,12 +22,13 @@ def _make_protocol():
     agent.bus = MagicMock()
     agent.callbacks = MagicMock()
 
-    db_user = MagicMock()
+    db_user = MagicMock(api_key="test-key")
     db_user.allowed_types = []
     db_user.is_admin = True
 
     db = MagicMock()
     db.get_client_by_api_key.return_value = db_user
+    db.refresh.return_value = db_user
 
     return HiveMindListenerProtocol(agent_protocol=agent, db=db)
 
