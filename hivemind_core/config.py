@@ -145,6 +145,13 @@ _DEFAULT = {
     "handshake_failures_per_ip": 20,
     "handshake_failure_window": 60,
 
+    # Malformed messages from one connection, inside a window of this many
+    # seconds, that get a reply and a log line. The node drops the further ones
+    # in silence and writes one line with the count. The connection stays open
+    # (HIVEMIND-MSG-1 §3). 0 answers all of them.
+    "malformed_message_limit": 10,
+    "malformed_message_window": 60,
+
     # Seconds that a connection has to complete its handshake. The first
     # connection of a client derives a key with argon2id (64 MiB), which takes
     # seconds on a small board, and a client that is closed before it ends starts

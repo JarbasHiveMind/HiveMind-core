@@ -238,6 +238,20 @@ def _check_route(route) -> None:
             raise MalformedFrameError("a peer in a hop must be a string")
 
 
+def _check_metadata(metadata, target_peers) -> None:
+    """Refuse the envelope fields (HIVEMIND-MSG-1 §5) that a handler can not
+    read, other than the route."""
+    if not isinstance(metadata or {}, dict):
+        raise MalformedFrameError("metadata must be an object")
+    if not isinstance(target_peers or [], list):
+        raise MalformedFrameError("target_peers must be a list")
+    # these names are used as keys
+    names = [(metadata or {}).get(field) for field in
+             ("query_id", "originator_peer", "responder_peer")]
+    if any(isinstance(name, (list, dict)) for name in [*names, *(target_peers or [])]):
+        raise MalformedFrameError("a peer or a query id must be a string")
+
+
 def close_connection(client, code: int, reason: str) -> None:
     """Close *client* with a code, on a transport that may not take one.
 
@@ -388,6 +402,11 @@ class UnencryptedMessageError(ValueError):
     """
 
 
+class UnusablePingError(ValueError):
+    """Raised for a PING that names no flood or no peer. HIVEMIND-MSG-1 §4: a
+    receiver ignores it."""
+
+
 class MalformedFrameError(ValueError):
     """Raised when a frame that cannot be read as a HiveMessage closes the
     connection: a malformed HELLO or HANDSHAKE, or any unreadable frame that
@@ -487,6 +506,11 @@ class HiveMindClientConnection:
     # set while the plugins and the agent bus count this connection as a client:
     # from the end of its handshake until its disconnect is reported
     reported: bool = field(default=False, init=False, repr=False)
+    # malformed messages in the current window; see count_malformed
+    malformed_limit: int = field(default=10, init=False, repr=False)
+    malformed_window: float = field(default=60.0, init=False, repr=False)
+    _malformed_count: int = field(default=0, init=False, repr=False)
+    _malformed_since: float = field(default=0.0, init=False, repr=False)
     # exact payloads of the cleartext HELLO + parameter HANDSHAKE sent to this
     # client, retained for Noise prologue binding (CRYPTO-1 §3.3)
     _hello_payload: Optional[dict] = field(default=None, init=False, repr=False)
@@ -803,6 +827,30 @@ class HiveMindClientConnection:
             self.hm_protocol.record_rejection(self, code, reason_code)
         close_connection(self, code, reason)
 
+    def count_malformed(self) -> bool:
+        """Count a malformed message. True when it gets a reply and a log line
+        of its own.
+
+        HIVEMIND-MSG-1 §3 and §6 keep the connection open however many a peer
+        sends. Above ``malformed_limit`` in one window they are dropped in
+        silence, and ``log_malformed_count`` writes one line for all of them.
+        """
+        now = time.monotonic()
+        if now - self._malformed_since >= self.malformed_window:
+            self.log_malformed_count()
+            self._malformed_since = now
+        self._malformed_count += 1
+        return not 0 < self.malformed_limit < self._malformed_count
+
+    def log_malformed_count(self) -> None:
+        """Write the count of a window that went above the limit, and end it."""
+        if 0 < self.malformed_limit < self._malformed_count:
+            LOG.warning(f"dropped {self._malformed_count} malformed messages from "
+                        f"{self.peer} in {self.malformed_window:g} seconds, the "
+                        f"last {self._malformed_count - self.malformed_limit} "
+                        f"without a reply")
+        self._malformed_count = 0
+
     def decode(self, payload: str) -> Optional[HiveMessage]:
         encrypted = False
         if self.noise_transport is not None:
@@ -825,8 +873,9 @@ class HiveMindClientConnection:
             except UnicodeDecodeError as e:
                 # authenticated, but its JSON body is not UTF-8: unreadable
                 # on an established session, so dropped (HIVEMIND-MSG-1 §3)
-                LOG.warning(f"dropping malformed wire frame from {self.peer}: "
-                            f"{type(e).__name__} (HIVEMIND-MSG-1 §3)")
+                if self.count_malformed():
+                    LOG.warning(f"dropping malformed wire frame from {self.peer}: "
+                                f"{type(e).__name__} (HIVEMIND-MSG-1 §3)")
                 return None
             if payload is None:
                 # an in-progress multi-frame message: this chunk was buffered
@@ -885,8 +934,9 @@ class HiveMindClientConnection:
                     f"malformed frame: {type(e).__name__}") from e
             # Never log the frame: it can carry a user's speech or a
             # credential. The exception class and the peer are enough.
-            LOG.warning(f"dropping malformed wire frame from {self.peer}: "
-                        f"{type(e).__name__} (HIVEMIND-MSG-1 §3)")
+            if self.count_malformed():
+                LOG.warning(f"dropping malformed wire frame from {self.peer}: "
+                            f"{type(e).__name__} (HIVEMIND-MSG-1 §3)")
             return None
 
         # HIVEMIND-CRYPTO-1 §3.5 - when the server requires crypto, drop any
@@ -1105,6 +1155,10 @@ class HiveMindListenerProtocol:
     # bypass-built instance gets these disabled class defaults
     _key_failures = HandshakeFailureLimiter(0, 60.0)
     _ip_failures = HandshakeFailureLimiter(0, 60.0)
+    # malformed messages of one connection that get a reply, for each window of
+    # this many seconds; read from config in __post_init__
+    malformed_message_limit = 10
+    malformed_message_window = 60.0
     # size of the recent_rejections ring the node's own operator reads
     rejection_history_size = 100
     # A kick of an ADMITTED client is kept in its own ring of the same size.
@@ -1202,6 +1256,9 @@ class HiveMindListenerProtocol:
         cfg = get_server_config()
         self.handshake_timeout = _handshake_timeout(cfg)
         self._handshake_deadlines = HandshakeDeadlines(self._close_unfinished_handshake)
+        self.malformed_message_limit = _failure_limit(cfg, "malformed_message_limit", 10)
+        self.malformed_message_window = _non_negative_float(
+            cfg.get("malformed_message_window", 60), 60.0)
         window = _non_negative_float(cfg.get("handshake_failure_window", 60), 60.0)
         self._key_failures = HandshakeFailureLimiter(
             _failure_limit(cfg, "handshake_failures_per_key", 5), window)
@@ -1824,6 +1881,9 @@ class HiveMindListenerProtocol:
                       f"the agent bus is unreachable: {e}")
 
     def handle_new_client(self, client: HiveMindClientConnection):
+        client.malformed_limit = self.malformed_message_limit
+        client.malformed_window = self.malformed_message_window
+
         # "default" is the reserved device-local session: every OVOS message
         # carrying it writes into the orchestrator's own session store
         # (OVOS-SESSION-2 §5). A connection is not allowed to be born in it —
@@ -1974,6 +2034,7 @@ class HiveMindListenerProtocol:
 
     def handle_client_disconnected(self, client: HiveMindClientConnection):
         client.disconnected = True
+        client.log_malformed_count()
         # taken first: ``client.disconnect()`` below can call this method again
         reported, client.reported = client.reported, False
         if client.noise_handshake is not None and client.noise_transport is None:
@@ -2287,20 +2348,27 @@ class HiveMindListenerProtocol:
         messages inside the wrapper, and forwards them to nodes that read a
         level deeper. BINARY has no JSON form, and its constructor checks it.
 
+        ``HiveMessage`` turns a null payload into ``{}``, so null is looked for
+        in the object that holds the nested message.
+
         The loop ends: each step goes one level down an object that json.loads
         already read.
         """
         node = message
         while isinstance(node, HiveMessage):
             if node.msg_type != HiveMessageType.BINARY:
-                node.as_dict
+                nested = node.as_dict["payload"]
             _check_route(node.route)
+            _check_metadata(node.metadata, node.target_peers)
             payload = node.payload
-            if node.msg_type == HiveMessageType.PING:
-                # the flood caches and the hive map use both as keys
-                for field in ("flood_id", "peer"):
-                    if isinstance(payload.get(field), (list, dict)):
-                        raise MalformedFrameError(f"a PING {field} must be a string")
+            if isinstance(payload, HiveMessage) and nested.get("payload", {}) is None:
+                raise MalformedFrameError("a payload must not be null")
+            # nothing reads a PING that has no wrapper
+            if node.msg_type == HiveMessageType.PING and node is not message:
+                for name in ("flood_id", "peer"):
+                    if not (payload.get(name) and isinstance(payload[name], str)):
+                        raise UnusablePingError(
+                            f"a PING {name} must be a non-empty string")
             node = payload
 
     def _payload_is_usable(self, message: HiveMessage,
@@ -2319,7 +2387,12 @@ class HiveMindListenerProtocol:
         """
         try:
             self._probe_payload(message)
+        except UnusablePingError as e:
+            LOG.debug(f"ignoring a PING from {client.peer}: {e} (HIVEMIND-MSG-1 §4)")
+            return False
         except Exception as e:
+            if not client.count_malformed():
+                return False
             LOG.warning(f"malformed '{message.msg_type}' from {client.peer}: "
                         f"payload can not be reconstructed "
                         f"({type(e).__name__}: {e})")

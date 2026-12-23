@@ -71,6 +71,8 @@ To see the result, run `hivemind-core print-config`.
 | `handshake_failures_per_key` | `5` | failed handshakes for one access key, inside the window, that block that key; `0` turns the limit off |
 | `handshake_failures_per_ip` | `20` | failed handshakes from one source IP, inside the window, that block that IP; `0` turns the limit off |
 | `handshake_failure_window` | `60` | the length of the window for the two limits above, in seconds |
+| `malformed_message_limit` | `10` | malformed messages from one connection, inside the window, that get a reply; `0` answers all of them. See [Security model](security.md#malformed-messages) |
+| `malformed_message_window` | `60` | the length of that window, in seconds |
 | `handshake_timeout` | `120` | seconds that a connection has to complete its handshake; `0` sets no limit. See [Handshake time limit](#handshake-time-limit) |
 
 The `HIVEMIND_DISABLE_PASSWORD_STRENGTH_CHECK=1` environment variable also turns off the check at the handshake. The check at `add-client` always applies.
