@@ -57,7 +57,7 @@ class _DB:
     def commit(self):
         return True
 
-    def delete_client(self, api_key):
+    def delete_client(self, api_key, client_id):
         self.deleted.append(api_key)
         return True
 

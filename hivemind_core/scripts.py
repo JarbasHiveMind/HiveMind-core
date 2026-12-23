@@ -423,15 +423,17 @@ def delete_client(node_id, yes):
         if client is None:
             print("Invalid Node ID!")
             return
+        if client.api_key == REVOKED_API_KEY:
+            print(f"Client {client.client_id} is already revoked.")
+            return
         if not yes and not click.confirm(
                 f"Delete client '{client.name}' (id {client.client_id})? "
                 "This permanently revokes its credentials."):
             print("Aborted.")
             return
         others = [c.client_id for c in db if c.api_key == client.api_key
-                  and c.client_id != client.client_id
-                  and c.api_key != REVOKED_API_KEY]
-        save(db, db.delete_client(client.api_key))
+                  and c.client_id != client.client_id]
+        save(db, db.delete_client(client.api_key, client.client_id))
         print("Revoked credentials!\n")
         print("Node ID:", client.client_id)
         if others:

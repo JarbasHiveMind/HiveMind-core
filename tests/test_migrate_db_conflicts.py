@@ -146,6 +146,105 @@ def test_a_source_with_one_key_under_two_ids_is_refused(source, target):
     assert _stored(target) == {}
 
 
+@both_ways
+def test_an_access_key_under_another_id_only_is_refused(source, target):
+    _add(source, ("kitchen", "K1"))
+    with _open(target) as db:
+        assert db.db.add_item(Client(5, "K1", name="kitchen"))
+
+    result = _migrate(source, target)
+
+    assert result.exit_code == 1
+    assert "under each of these other ids: [5]." in result.output
+    assert "another access key" not in result.output
+    assert _stored(target) == {5: ("kitchen", "K1")}
+
+
+@both_ways
+def test_two_revoked_clients_are_not_one_access_key(source, target):
+    _add(source, ("kitchen", "K1"), ("office", "K2"), ("garage", "K3"))
+    with _open(source) as db:
+        assert db.delete_client("K1") and db.delete_client("K2")
+
+    for _ in range(2):
+        result = _migrate(source, target)
+        assert result.exit_code == 0, result.output
+
+    assert _stored(target) == {
+        1: ("", "revoked"), 2: ("", "revoked"), 3: ("garage", "K3")}
+
+
+@pytest.fixture
+def delete_item_calls(monkeypatch):
+    """Runs ``delete-client``; the write with the number ``fail_at`` fails."""
+    calls = []
+
+    def open_counted(module, fail_at=None):
+        db = _open(module)
+        delete_item = db.db.delete_item
+
+        def counted(client):
+            calls.append(client.client_id)
+            return len(calls) != fail_at and delete_item(client)
+
+        db.db.delete_item = counted
+        return db
+
+    def run(module, *args, fail_at=None):
+        calls.clear()
+        monkeypatch.setattr("hivemind_core.scripts.ClientDatabase",
+                            lambda: open_counted(module, fail_at))
+        return CliRunner().invoke(delete_client, [*args, "--yes"])
+
+    run.calls, run.open = calls, open_counted
+    return run
+
+
+@pytest.mark.parametrize("module", [SQLITE, JSON])
+@pytest.mark.parametrize("fail_at", [1, 2, 3])
+def test_a_repeat_after_a_failed_write_finishes_the_revoke(
+        module, fail_at, delete_item_calls):
+    run = delete_item_calls
+    _add(module, ("kitchen", "K1"))
+    with _open(module) as db:
+        for client_id in (2, 3):
+            assert db.db.add_item(Client(client_id, "K1", name="copy"))
+
+    result = run(module, "1", fail_at=fail_at)
+
+    assert result.exit_code == 1
+    assert "Revoked credentials" not in result.output
+    assert len(run.calls) == fail_at  # nothing after the failed write
+    assert _open(module).get_client_by_api_key("K1") is not None
+
+    result = run(module, "1")
+
+    assert result.exit_code == 0, result.output
+    assert "Revoked credentials" in result.output
+    assert _open(module).get_client_by_api_key("K1") is None
+    assert set(_stored(module).values()) == {("", "revoked")}
+
+
+@pytest.mark.parametrize("module", [SQLITE, JSON])
+def test_a_revoked_client_is_not_written_again(module, delete_item_calls):
+    run = delete_item_calls
+    _add(module, *((f"client-{i}", f"K{i}") for i in range(6)))
+    with _open(module) as db:
+        assert all([db.delete_client(f"K{i}") for i in range(4)])
+
+    result = run(module, "2")
+
+    assert result.exit_code == 0
+    assert "Client 2 is already revoked." in result.output
+    assert "Revoked credentials" not in result.output
+    assert run.calls == []
+
+    with run.open(module) as db:  # an admin panel clears the database like this
+        for client in list(db):
+            db.delete_client(client.api_key)
+    assert sorted(run.calls) == [5, 6]
+
+
 @pytest.mark.parametrize("module", [SQLITE, JSON])
 def test_delete_client_revokes_every_row_with_the_access_key(module, monkeypatch):
     _add(module, ("kitchen", "K1"), ("office", "K2"))
