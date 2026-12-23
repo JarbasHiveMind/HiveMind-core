@@ -925,6 +925,8 @@ class TestProtocolWiring(unittest.TestCase):
         client.layer1_session_id = "layer1-session-1"
         client.authorize.return_value = True
         client.key = "test-key"
+        client.resolve_user.return_value = MagicMock(
+            api_key="test-key", is_admin=False)
         client._resolved_user = None
         client._resolved_user_ts = 0.0
         # capture send calls

@@ -199,6 +199,10 @@ POLICY_KICK_CLOSE_CODE = 4003
 REVOKED_API_KEY = "revoked"
 
 
+def _holds_key(user: Client, key: str) -> bool:
+    return user.api_key == key and user.api_key != REVOKED_API_KEY
+
+
 def _handshake_failure_text(exc: BaseException) -> str:
     """Name the exception even when it carries no message.
 
@@ -539,6 +543,9 @@ class HiveMindClientConnection:
         The id is kept when a read returns None, which some backends do for
         a failed read: a revoked row no longer has the access key, so a
         lookup by key would never find the revoke.
+
+        A row that does not hold the access key of this connection keeps only
+        its id and key: its rights are not the rights of this connection.
         """
         if (not force
                 and self._resolved_user is not None
@@ -549,6 +556,10 @@ class HiveMindClientConnection:
             user = db.refresh(self._row_id)
         else:
             user = db.get_client_by_api_key(self.key)
+        if user is not None and not _holds_key(user, self.key):
+            user = Client(user.client_id, user.api_key, allowed_types=[],
+                          can_broadcast=False, can_escalate=False,
+                          can_propagate=False)
         self._resolved_user = user
         self._resolved_user_ts = time.time()
         return self._resolved_user
@@ -1806,13 +1817,9 @@ class HiveMindListenerProtocol:
         """
         client.resolve_user(self.db)  # learns the row id
         user = client.resolve_user(self.db, force=True)
-        if user is None or not self._holds_key(user, client):
+        if user is None or not _holds_key(user, client.key):
             return None
         return user
-
-    @staticmethod
-    def _holds_key(user: Client, client: HiveMindClientConnection) -> bool:
-        return user.api_key == client.key and user.api_key != REVOKED_API_KEY
 
     def _close_if_revoked(self, client: HiveMindClientConnection,
                           user: Optional[Client]) -> bool:
@@ -1825,7 +1832,7 @@ class HiveMindListenerProtocol:
         and some report a failed read as no row; a close would then cut off a
         client for a database fault.
         """
-        if user is None or self._holds_key(user, client):
+        if user is None or _holds_key(user, client.key):
             return False
         if user.api_key == REVOKED_API_KEY:
             LOG.warning(f"closing {client.peer}: its access key was revoked")
@@ -4409,6 +4416,8 @@ class HiveMindListenerProtocol:
                 user = client.resolve_user(db)
             except Exception:
                 LOG.exception("handle_inject_agent_msg: failed to resolve user for admin check")
+        if self._close_if_revoked(client, user):
+            return
         is_admin = user.is_admin if user is not None else client.is_admin
         client.is_admin = is_admin
         session = message.context.get("session")

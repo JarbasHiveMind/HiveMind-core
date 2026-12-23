@@ -267,3 +267,46 @@ def test_a_row_with_another_key_is_not_the_row_of_the_connection(
     for write in WRITES:
         _write(m, write)
     assert _row(module).serialize() == before
+
+
+@pytest.mark.parametrize("step", [
+    "_install_client_session", "review", "_apply_utterance_transformers"])
+def test_a_row_that_changes_during_a_message_gives_it_no_rights(
+        mesh, monkeypatch, step):
+    """The server reads the row again at each of these steps when the cached
+    row is more than 5 seconds old. The new row belongs to an administrator
+    with more message types than the sender has."""
+    m = mesh().start()
+    protocol, connection = m.master.hm_protocol, m.other._connection
+    closed = []
+    connection.disconnect = lambda code=1000, reason="": closed.append((code, reason))
+    delivered = []
+    m.master.agent_protocol.bus.on(UTTERANCE, delivered.append)
+    m.master.agent_protocol.bus.on("ovos.admin.only", delivered.append)
+    client_id = connection.resolve_user(protocol.db).client_id
+    owner = protocol.policy_chain if step == "review" else protocol
+    original = getattr(owner, step)
+
+    def change_the_row_first(*args):
+        with Database(SQLITE) as db:
+            row = db.get_client_by_id(client_id)
+            _another_client(row)
+            row.allowed_types = [UTTERANCE, "ovos.admin.only"]
+            db.update_item(row)
+        connection._resolved_user_ts = 0.0
+        return original(*args)
+
+    monkeypatch.setattr(owner, step, change_the_row_first)
+    msg_type = "ovos.admin.only" if step == "review" else UTTERANCE
+    m.other.send(HiveMessage(HiveMessageType.BUS, Message(
+        msg_type, {"utterances": ["hi"]},
+        {"session": {"session_id": "default"}})))
+
+    assert delivered == []
+    user = connection.resolve_user(protocol.db)
+    assert (user.api_key, user.allowed_types, user.is_admin,
+            user.can_broadcast, user.can_escalate, user.can_propagate) == (
+        "a-new-access-key", [], False, False, False, False)
+    monkeypatch.undo()
+    m.other.send(_wrapped(HiveMessageType.PROPAGATE))
+    assert (1008, "invalid api key") in closed
