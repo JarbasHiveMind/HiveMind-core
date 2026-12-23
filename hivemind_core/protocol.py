@@ -1031,12 +1031,13 @@ class HiveMindListenerProtocol:
     # it lacked: three permissions still gate the five types, and QUERY stays
     # paired with ESCALATE and CASCADE with PROPAGATE (NODE-1 §4).
     REJECTION_REASONS = frozenset({
+        "access_key_changed",
         "invalid_key", "invalid_authorization", "protocol_v3_required",
         "noise_handshake_failed", "noise_pin_mismatch", "non_noise_frame",
         "invalid_noise_frame", "unencrypted_frame", "internal_error",
         "illegal_broadcast", "illegal_propagate", "illegal_query",
         "illegal_cascade", "illegal_escalate", "malformed_frame",
-        "handshake_rate_limited", "client_revoked", "access_key_changed",
+        "handshake_rate_limited", "client_revoked",
         "other",
     })
     # backing store for ``recent_rejections``; None so a bypass-built
