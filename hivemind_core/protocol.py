@@ -538,7 +538,8 @@ class HiveMindClientConnection:
 
         Looks up by ``client_id`` (via ``db.refresh``) when available,
         falling back to the api-key path otherwise. Exceptions from the
-        DB propagate — callers fail-closed.
+        DB propagate — callers fail-closed. A caller that writes the row
+        back must first compare its ``api_key`` with :attr:`key`.
 
         The id is kept when a read returns None, which some backends do for
         a failed read: a revoked row no longer has the access key, so a

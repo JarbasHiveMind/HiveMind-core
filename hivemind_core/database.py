@@ -23,11 +23,21 @@ class ClientDatabase:
         """update db from disk if needed"""
         self.db.sync()
 
-    def delete_client(self, key: str) -> bool:
-        user = self.get_client_by_api_key(key)
-        if user:
-            return self.db.delete_item(user)
-        return False
+    def delete_client(self, key: str, client_id: Optional[int] = None) -> bool:
+        """Revoke every row that holds ``key``: a lookup by key returns one
+        row, and the key works as long as one row holds it. Returns False when
+        no row holds it, or when the backend refused a write.
+
+        Stops at the first write that fails. The row of ``client_id`` goes
+        last: while it holds the key, the same call finds the other rows again.
+        """
+        # protocol.py imports this module
+        from hivemind_core.protocol import REVOKED_API_KEY
+        if key == REVOKED_API_KEY:
+            return False  # not a key: each revoked row has this text
+        rows = [client for client in self.db if client.api_key == key]
+        rows.sort(key=lambda client: client.client_id == client_id)
+        return bool(rows) and all(self.db.delete_item(row) for row in rows)
 
     def get_clients_by_name(self, name: str) -> List[Client]:
         return self.db.search_by_value("name", name)
