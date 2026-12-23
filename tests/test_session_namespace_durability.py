@@ -16,7 +16,7 @@ from hivemind_bus_client.message import HiveMessage, HiveMessageType
 from hivemind_plugin_manager.database import Client
 from ovos_bus_client.session import Session
 
-from hivemind_core.protocol import (HiveMindClientConnection,
+from hivemind_core.protocol import (CascadeCollector, HiveMindClientConnection,
                                     HiveMindListenerProtocol)
 
 PINNED = "pinned-noise-key"
@@ -77,7 +77,6 @@ def test_namespace_does_not_carry_the_access_key():
 
 
 @pytest.mark.parametrize("noise_key, pin", [
-    (None, PINNED),                 # HELLO in the clear, before the handshake
     ("another-noise-key", PINNED),  # the pin changed after the handshake
     (PINNED, None),                 # no pin is recorded
     ("", None),                     # neither a key nor a pin
@@ -91,7 +90,7 @@ def test_an_unproven_key_gets_no_durable_identity(noise_key, pin):
     assert protocol.clients == {client.peer: client}
 
 
-def test_a_hello_after_the_handshake_repairs_a_hello_before_it():
+def test_a_hello_before_the_handshake_does_not_decide():
     protocol = _protocol()
     client = _connect(protocol, noise_key=None)
     client.noise_transport = MagicMock(remote_static_key=PINNED)
@@ -143,6 +142,24 @@ def test_a_closing_connection_does_not_remove_its_successor():
 
     assert protocol.clients == {"sat::kitchen": successor[0]}
     assert _is_durable(successor[0])
+
+
+def test_a_closing_connection_keeps_the_pending_queries_of_its_successor():
+    """Both have the same peer id, and the answers are routed by peer id."""
+    protocol = _protocol()
+    first = _connect(protocol)
+
+    def successor_asks(_):
+        successor = _connect(protocol)
+        protocol._record_outstanding_query("query", successor.peer)
+        protocol._pending_cascades["cascade"] = CascadeCollector(
+            query_id="cascade", originator_peer=successor.peer)
+
+    protocol.callbacks.on_disconnect = successor_asks
+    protocol.handle_client_disconnected(first)
+
+    assert protocol._outstanding_return_path("query") == "sat::kitchen"
+    assert list(protocol._pending_cascades) == ["cascade"]
 
 
 def test_admin_branch_unchanged():

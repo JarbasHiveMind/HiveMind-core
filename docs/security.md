@@ -74,7 +74,7 @@ One live connection of a client holds this identity. When a second connection of
 - No answer in 3 seconds, or a closed connection: the server closes the first connection, and the second one takes its place. This is the usual case after a Wi-Fi drop, because the dead connection can stay open for a time.
 - An answer: a second program uses the same identity. Both connections stay, and the second one gets its own `peer` id and its own session until it closes.
 
-The messages of the second connection wait in order for the answer, and the other clients do not wait. The question needs a transport that can ask. Without one, the first connection counts as alive. An access key alone starts no question, because the handshake must prove the pinned key first.
+The messages of the second connection wait in order for the answer, and the other clients do not wait. At most 32 MiB can wait, which is the largest message that a Noise session accepts. A connection that sends more closes with code 1009. If a waiting message fails, only the second connection closes, with code 1011. The question needs a transport that can ask. Without one, the first connection counts as alive. An access key alone starts no question, because the handshake must prove the pinned key first.
 
 ### Handshake rate limit
 

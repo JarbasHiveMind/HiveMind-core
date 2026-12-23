@@ -37,6 +37,7 @@ from hivemind_bus_client.encryption import (SupportedEncodings, SupportedCiphers
 try:
     from hivemind_bus_client.noise import (NOISE_SUPPORTED, NOISE_PATTERNS, NOISE_SUITES,
                                            NOISE_PATTERN_KK, NoiseTransport, CHUNK_SIZE,
+                                           MAX_REASSEMBLY_BYTES,
                                            NoiseHandshakeFailed, NoiseTransportFailed,
                                            build_prologue, noise_protocol_name,
                                            start_noise_handshake, derive_psk)
@@ -49,6 +50,7 @@ except ImportError:
     NOISE_SUPPORTED = False
     NOISE_PATTERNS, NOISE_SUITES = [], []
     NOISE_PATTERN_KK = "KKpsk0"
+    MAX_REASSEMBLY_BYTES = 0
 
     class NoiseHandshakeFailed(Exception):
         """Stub: protocol v3 unavailable."""
@@ -413,6 +415,8 @@ class HiveMindClientConnection:
     # Messages that wait, in order, while the holder of the durable identity
     # is asked for a sign of life; None when nothing waits
     _waiting: Optional[deque] = field(default=None, init=False, repr=False)
+    # Size of the messages that arrived while the question was open
+    _waiting_bytes: int = field(default=0, init=False, repr=False)
     # The holder that gave a sign of life to this connection's question
     _live_holder: Optional['HiveMindClientConnection'] = field(
         default=None, init=False, repr=False)
@@ -995,6 +999,9 @@ class HiveMindListenerProtocol:
     # seconds the holder of a durable identity has to give a sign of life when
     # another connection of the same client arrives
     liveness_timeout = 3.0
+    # A connection may send this much while it waits for that sign of life: the
+    # largest message that the Noise transport accepts can always wait.
+    max_waiting_bytes = MAX_REASSEMBLY_BYTES
     # One lock for every instance: the sections it guards are rare and short.
     # Never held across a call to a transport or a plugin.
     _identity_lock = threading.Lock()
@@ -2061,9 +2068,26 @@ class HiveMindListenerProtocol:
 
     def _holder_answered(self, holder: HiveMindClientConnection,
                          client: HiveMindClientConnection, alive: bool) -> None:
-        """Replace a silent ``holder``, then let ``client`` continue."""
+        """Replace a silent ``holder``, then let ``client`` continue.
+
+        The transport of ``holder`` runs this, so an error that belongs to
+        ``client`` must not leave it.
+        """
         if client._closed:
             return  # nobody is left to take the place of the holder
+        try:
+            self._continue_after_question(holder, client, alive)
+        except Exception:
+            LOG.exception(f"closing {client.peer}: a message that waited for "
+                          f"a sign of life of {holder.peer} failed")
+            with self._identity_lock:
+                client._waiting = None
+            self.record_rejection(client, 1011, "internal_error")
+            close_connection(client, 1011, "internal error")
+
+    def _continue_after_question(self, holder: HiveMindClientConnection,
+                                 client: HiveMindClientConnection,
+                                 alive: bool) -> None:
         if alive:
             client._live_holder = holder
         elif not holder._closed:
@@ -2090,15 +2114,33 @@ class HiveMindListenerProtocol:
         until that connection gave a sign of life or was replaced, and so do
         the messages after it. The caller never blocks on the answer.
         """
+        size = 0
+        if client._waiting is not None and not client._closed:
+            if not self._payload_is_usable(message, client):
+                return
+            size = len(message.payload if message.msg_type == HiveMessageType.BINARY
+                       else message.serialize())
         with self._identity_lock:
             if client._closed:
                 # a replaced connection can still flush what it had buffered
                 LOG.debug(f"dropping a {message.msg_type} message from the "
                           f"closed connection {client.peer}")
                 return
-            if client._waiting is not None:
+            waits = client._waiting is not None
+            if waits:
                 client._waiting.append(message)
-                return
+                client._waiting_bytes += size
+        if waits:
+            if client._waiting_bytes > self.max_waiting_bytes:
+                LOG.warning(f"closing {client.peer}: it sent more than "
+                            f"{self.max_waiting_bytes} bytes while it waited "
+                            f"for a sign of life of another connection")
+                self.record_rejection(client, 1009, "other")
+                close_connection(client, 1009, "too much data")
+                # now, not when the transport reports the close: the frames
+                # that are still in its buffer must not wait or run
+                self.handle_client_disconnected(client)
+            return
         if message.msg_type == HiveMessageType.HELLO \
                 and self._question_holder(message, client):
             return

@@ -12,6 +12,7 @@ from unittest import mock
 
 import pytest
 from hivemind_bus_client.message import HiveMessage, HiveMessageType
+from hivemind_bus_client.noise import MAX_REASSEMBLY_BYTES
 from hivescope import node as hivescope_node
 from hivescope.node import MasterNode, SatelliteNode
 from ovos_bus_client.message import Message
@@ -242,6 +243,63 @@ def test_messages_wait_in_order_and_other_clients_do_not(master, satellites):
     finally:
         other.disconnect()
         other.cleanup()
+
+
+@pytest.mark.parametrize("alive", [True, False])
+def test_a_waiting_message_that_fails_closes_its_own_connection(
+        master, satellites, alive):
+    """The answer runs on the holder's side of the transport, so an error that
+    leaves it would close the healthy holder."""
+    a = satellites()
+    question = Question(a._connection)
+    b = satellites()
+    waiting = b._connection
+    waiting.disconnect = mock.Mock(wraps=waiting.disconnect)
+    failing = HiveMessage(HiveMessageType.BUS,
+                          Message(UTTERANCE, {"utterances": ["fails"]}),
+                          route="not a list")
+    master.hm_protocol.handle_message(failing, waiting)
+    _ask(b, "after the error")
+
+    question.answer(alive)
+
+    assert waiting.disconnect.call_args_list[0].args[0] == 1011
+    assert _utterances(master) == []
+    assert waiting._waiting is None
+    assert master.hm_protocol.recent_rejections[-1]["reason"] == "internal_error"
+    if alive:
+        _ask(a, "holder")
+        assert _utterances(master) == ["holder"]
+
+
+@pytest.mark.parametrize("oversized", ["utterance", "binary"])
+def test_a_connection_that_sends_too_much_while_it_waits_is_closed(
+        master, satellites, oversized):
+    a = satellites()
+    question = Question(a._connection)
+    b = satellites()
+    waiting, codes = b._connection, []
+    # a websocket reports its close later, and reads what it buffered before
+    waiting.disconnect = lambda code=1000, reason="": codes.append(code)
+    master.hm_protocol.max_waiting_bytes = 3000
+
+    _ask(b, "x" * 1000)
+    assert codes == []
+    if oversized == "binary":
+        b.send(HiveMessage(HiveMessageType.BINARY, bytes(3000)))
+    else:
+        _ask(b, "x" * 1000)
+        _ask(b, "x" * 1000)
+
+    assert codes[0] == 1009
+    _ask(b, "late")
+    question.answer(False)
+    assert list(master.hm_protocol.clients) == [a.peer]
+    assert _utterances(master) == []
+
+
+def test_one_message_of_the_maximum_size_can_wait(master, satellites):
+    assert master.hm_protocol.max_waiting_bytes == MAX_REASSEMBLY_BYTES
 
 
 def test_the_new_connection_closes_while_it_waits(master, satellites):
