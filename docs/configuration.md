@@ -7,11 +7,11 @@ verify: python3 -c "import re,sys; from hivemind_core.config import _DEFAULT; do
 see: security.md
 -->
 
-The hub reads one JSON file, `~/.config/hivemind-core/server.json`. This page lists each top-level key with its default value. The defaults are in `hivemind_core/config.py`.
+The server reads one JSON file, `~/.config/hivemind-core/server.json`. This page lists each top-level key with its default value. The defaults are in `hivemind_core/config.py`.
 
 ## Example
 
-This `server.json` changes the WebSocket port and lowers the rate limit for each access key. The hub adds the default value of each key that the file does not set.
+This `server.json` changes the WebSocket port and lowers the rate limit for each access key. The server adds the default value of each key that the file does not set.
 
 ```json
 {
@@ -29,19 +29,19 @@ To see the result, run `hivemind-core print-config`.
 
 ## Steps
 
-1. Stop the hub.
+1. Stop the server.
 2. Edit `~/.config/hivemind-core/server.json`. The file can hold comments.
-3. Run `hivemind-core print-config` to make sure that the hub reads the file.
-4. Start the hub with `hivemind-core listen`.
+3. Run `hivemind-core print-config` to make sure that the server reads the file.
+4. Start the server with `hivemind-core listen`.
 
-## How the hub reads the file
+## How the server reads the file
 
-- When the file does not exist, the hub writes it with the defaults. In `network_protocol`, it writes only the transports that are installed.
-- When the file is not valid JSON, or is not a JSON object, each command stops with an error. The hub does not change the file. Fix the file, or remove it to start from the defaults.
+- When the file does not exist, the server writes it with the defaults. In `network_protocol`, it writes only the transports that are installed.
+- When the file is not valid JSON, or is not a JSON object, each command stops with an error. The server does not change the file. Fix the file, or remove it to start from the defaults.
 - A top-level key that the file does not set gets its default value.
-- In a block that names a `module` (`agent_protocol`, `binary_protocol`, `database`), a missing sub-key gets its default value. In `network_protocol`, the sub-keys are the set of transports that start, so the hub adds no transport.
+- In a block that names a `module` (`agent_protocol`, `binary_protocol`, `database`), a missing sub-key gets its default value. In `network_protocol`, the sub-keys are the set of transports that start, so the server adds no transport.
 - The `upstream` block always gets each sub-key that it does not set.
-- The hub ignores `policy.fail_open` and writes a warning to the log. The policy chain always fails closed.
+- The server ignores `policy.fail_open` and writes a warning to the log. The policy chain always fails closed.
 
 ## Reference
 
@@ -50,8 +50,8 @@ To see the result, run `hivemind-core print-config`.
 | Key | Default | Effect |
 | :--- | :--- | :--- |
 | `binarize` | `false` | offer the binary framing of HiveMind messages |
-| `allowed_encodings` | `["JSON-B64", "JSON-URLSAFE-B64", "JSON-B91", "JSON-Z85B", "JSON-Z85P", "JSON-B32", "JSON-HEX"]` | payload encodings that the hub offers in the HANDSHAKE, in order of preference |
-| `allowed_ciphers` | `["CHACHA20-POLY1305", "AES-GCM"]` | ciphers that the hub offers in the HANDSHAKE |
+| `allowed_encodings` | `["JSON-B64", "JSON-URLSAFE-B64", "JSON-B91", "JSON-Z85B", "JSON-Z85P", "JSON-B32", "JSON-HEX"]` | payload encodings that the server offers in the HANDSHAKE, in order of preference |
+| `allowed_ciphers` | `["CHACHA20-POLY1305", "AES-GCM"]` | ciphers that the server offers in the HANDSHAKE |
 | `min_password_bits` | `40` | the minimum guess resistance of a client password, in bits |
 | `runtime_password_strength_check` | `true` | check the password again at each handshake |
 | `agent_protocol` | `{"module": "hivemind-ovos-agent-plugin", "hivemind-ovos-agent-plugin": {"host": "127.0.0.1", "port": 8181}}` | the agent that receives the client messages |
@@ -60,12 +60,12 @@ To see the result, run `hivemind-core print-config`.
 | `database` | see [Database](#database) | the client database backend |
 | `presence` | `{"enabled": true, "name": "HiveMind-Node", "zeroconf": true, "upnp": false}` | local network discovery; needs the `presence` extra |
 | `rendezvous` | `{"enabled": false, "max_pending_per_mailbox": 256}` | hold messages for peers that are not online at the same time; needs `hivemind-rendezvous` |
-| `upstream` | see [Upstream](#upstream) | a connection from this hub to a hub above it |
+| `upstream` | see [Upstream](#upstream) | a connection from this server to a server above it |
 | `policy` | `{"chain": [{"module": "hivemind-ovos-agent-policy"}]}` | policy plugins after the built-in gates; see [Policies and ACLs](policies.md) |
 | `utterance_transformers` | `{}` | OVOS utterance transformer plugins for client utterances |
 | `metadata_transformers` | `{}` | OVOS metadata transformer plugins for client messages |
 | `dialog_transformers` | `{}` | OVOS dialog transformer plugins for QUERY and CASCADE answers |
-| `ping_flood_interval` | `30` | minimum seconds between two PING floods that this hub sends to the mesh |
+| `ping_flood_interval` | `30` | minimum seconds between two PING floods that this server sends to the mesh |
 | `max_flood_hops` | `0` | hop ceiling for PROPAGATE and CASCADE (HIVEMIND-NODE-1 §4). The node handles a message whose `route` carries more hops than this, but does not forward it. A relay adds one hop on the way down and two hops on the way up. The ceiling also applies to a QUERY that the upstream server sends down. It does not bound BROADCAST, which records no relay hop. `0` sets no ceiling |
 | `last_seen_update_interval` | `60` | minimum seconds between two writes of the `last_seen` time of one client; `0` writes on each message |
 | `handshake_failures_per_key` | `5` | failed handshakes for one access key, inside the window, that block that key; `0` turns the limit off |
@@ -78,11 +78,11 @@ To see the result, run `hivemind-core print-config`.
 
 The `HIVEMIND_DISABLE_PASSWORD_STRENGTH_CHECK=1` environment variable also turns off the check at the handshake. The check at `add-client` always applies.
 
-A transformer plugin loads only when its name is a key of its block, for example `"utterance_transformers": {"ovos-utterance-corrections-plugin": {}}`. A transformer in the hub applies to each client of the hub, and a client sees its own utterance after the change. When OpenVoiceOS or a binary plugin runs the same transformer, the text is changed two times.
+A transformer plugin loads only when its name is a key of its block, for example `"utterance_transformers": {"ovos-utterance-corrections-plugin": {}}`. A transformer in the server applies to each client of the server, and a client sees its own utterance after the change. When OpenVoiceOS or a binary plugin runs the same transformer, the text is changed two times.
 
 ### Handshake rate limit
 
-The hub counts failed handshakes for each access key and for each source IP. When a count reaches its limit inside `handshake_failure_window`, the hub refuses each handshake from that key or that IP until the oldest failure leaves the window. A successful handshake does not reset a count. The two limits must be non-negative integers. The hub refuses other values with a `ValueError`. [Security model](security.md#handshake-rate-limit) explains the defence.
+The server counts failed handshakes for each access key and for each source IP. When a count reaches its limit inside `handshake_failure_window`, the server refuses each handshake from that key or that IP until the oldest failure leaves the window. A successful handshake does not reset a count. The two limits must be non-negative integers. The server refuses other values with a `ValueError`. [Security model](security.md#handshake-rate-limit) explains the defence.
 
 ### Handshake time limit
 
@@ -124,12 +124,12 @@ For a slow device, set `websocket_ping_interval` to more than the time of the ke
 | `hivemind-websocket-plugin` | `0.0.0.0` | `5678` | `false` | `~/.local/share/hivemind` | `hivemind` |
 | `hivemind-http-plugin` | `0.0.0.0` | `5679` | `false` | `~/.local/share/hivemind` | `hivemind` |
 
-`hivemind-http-plugin` needs the `hivemind-http-protocol` package. When a transport in the block is not installed, the log names the package to install, and the other transports start. When no transport starts, the hub stops.
+`hivemind-http-plugin` needs the `hivemind-http-protocol` package. When a transport in the block is not installed, the log names the package to install, and the other transports start. When no transport starts, the server stops.
 
 #### Bind to a private address
 
 To bind the enabled WebSocket and HTTP listeners to a local address, run as the
-user that runs the hub:
+user that runs the server:
 
 ```bash
 hivemind-core set-bind-host 10.2.0.1
@@ -138,11 +138,11 @@ hivemind-core set-bind-host 10.2.0.1
 The command saves `network_protocol.<transport>.host` in `server.json`. It keeps
 ports, TLS settings, the agent connection, and custom transport settings. It
 updates only enabled HTTP and WebSocket transports; it does not enable a missing
-transport. Restart the hub to apply the change.
+transport. Restart the server to apply the change.
 
 On first use, the command creates the configuration with the requested address
 in one save. If an existing file omits `network_protocol`, the command uses the
-same installed-transport defaults as the hub. An explicit empty object keeps all
+same installed-transport defaults as the server. An explicit empty object keeps all
 transports disabled; a present but malformed value produces an error without
 changing the file. Other saved values are preserved without filling in runtime
 defaults. Saving rewrites JSON formatting and removes comments; the command warns
@@ -159,7 +159,7 @@ For an interface that will come up later, or a different target namespace, use
 `hivemind-core set-bind-host --force 10.2.0.1` to skip this check. Address syntax and
 configuration validation still apply. The check does not reserve the listener
 ports or guarantee address availability at startup: if the address is unavailable
-when the hub starts, that listener cannot bind.
+when the server starts, that listener cannot bind.
 
 To use different addresses for HTTP and WebSocket, edit each transport's `host`
 in `server.json`. Set `0.0.0.0` explicitly to listen on every IPv4 interface again.
@@ -175,7 +175,7 @@ ss -ltn | grep -E ':(5678|5679)\b'
 The listening addresses should be `10.2.0.1`, rather than `0.0.0.0`. A container
 with its own network namespace must use an address available inside that namespace.
 Health checks that connect to `127.0.0.1` must use the new listening address too.
-Mount the hub user's `$XDG_CONFIG_HOME/hivemind-core` directory (by default,
+Mount the server user's `$XDG_CONFIG_HOME/hivemind-core` directory (by default,
 `~/.config/hivemind-core`) on persistent storage so the setting survives container
 recreation. Mounting only `~/.config/hivemind` does not persist `server.json`.
 
@@ -196,15 +196,15 @@ When `~/.local/share/hivemind-core/clients.json` exists and `clients.db` does no
 
 | Sub-key | Default | Effect |
 | :--- | :--- | :--- |
-| `enabled` | `false` | connect to a hub above this one |
-| `host` | `127.0.0.1` | the host of the upper hub |
-| `port` | `5678` | the port of the upper hub |
-| `key` | `""` | the access key that the upper hub gave to this hub |
-| `password` | `""` | the password that the upper hub gave to this hub |
+| `enabled` | `false` | connect to a server above this one |
+| `host` | `127.0.0.1` | the host of the upper server |
+| `port` | `5678` | the port of the upper server |
+| `key` | `""` | the access key that the upper server gave to this server |
+| `password` | `""` | the password that the upper server gave to this server |
 | `ssl` | `false` | use `wss://` instead of `ws://` |
-| `self_signed` | `true` | accept a self-signed certificate from the upper hub |
+| `self_signed` | `true` | accept a self-signed certificate from the upper server |
 
-Make the credentials on the upper hub with `hivemind-core add-client`.
+Make the credentials on the upper server with `hivemind-core add-client`.
 
 ---
 [← Clients](clients.md) · [Home](index.md) · [Security model →](security.md)

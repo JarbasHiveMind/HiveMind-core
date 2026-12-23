@@ -27,7 +27,7 @@ The last line of the output gives the count of tests that passed and failed. No 
 2. Install the package with the `test` extra, as in the example.
 3. Make the change. Add a test that fails before the change and passes after it.
 4. Run the unit tests in `tests/`.
-5. When the change touches `protocol.py`, `policy.py` or `database.py`, also run the tests in `tests/e2e/`. They start a real hub with the `hivescope` fixtures:
+5. When the change touches `protocol.py`, `policy.py` or `database.py`, also run the tests in `tests/e2e/`. They start a real server with the `hivescope` fixtures:
 
    ```bash
    uv pip install --prerelease=allow -e ".[test,integration]"
@@ -43,7 +43,7 @@ The last line of the output gives the count of tests that passed and failed. No 
 | Path | Contents |
 | :--- | :--- |
 | `tests/` | unit tests |
-| `tests/e2e/` | tests that start a real hub through `hivescope` |
+| `tests/e2e/` | tests that start a real server through `hivescope` |
 | `conftest.py` | loads the `hivescope` pytest plugin when `hivescope` is installed |
 
 ### Extras

@@ -87,7 +87,7 @@ from poorman_handshake.asymmetric.utils import decrypt_RSA, load_RSA_key, verify
 from Cryptodome.PublicKey import RSA
 
 #: The utterance entry-point topic (OVOS-PIPELINE-1 §9.1) and the legacy name
-#: older satellites still send. The hub forwards the topic unchanged and treats
+#: older satellites still send. The server forwards the topic unchanged and treats
 #: both as an utterance for transformers and QUERY/CASCADE extraction.
 UTTERANCE_TOPICS = frozenset({"ovos.utterance.handle", "recognizer_loop:utterance"})
 
@@ -1850,7 +1850,7 @@ class HiveMindListenerProtocol:
 
         The idle release covers a running server: the pool goes away after
         each burst of derivations. A host that drops the listener itself, an
-        embedded hub, a test harness, an integration that unloads and
+        embedded server, a test harness, an integration that unloads and
         reloads, has nowhere to wait for that burst to end, and a derivation
         whose listener is gone has nobody to hand a key to. So this cancels
         the queued derivations, does not wait for the running ones (each
@@ -4517,7 +4517,7 @@ class HiveMindListenerProtocol:
         so it is not linkable across nodes. Using the durable identity rather
         than the per-connection ``conn_nonce`` is what keeps a session
         routable across a reconnect (a new connection reuses the same
-        namespace) and across a hub restart (the salt is the persistent node
+        namespace) and across a server restart (the salt is the persistent node
         identity).
         """
         return declared_id if is_admin else f"{client.session_namespace}:{declared_id}"

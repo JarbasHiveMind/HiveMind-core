@@ -28,7 +28,7 @@ def _isolate_xdg_config(tmp_path_factory, monkeypatch):
     """Keep the developer's real config and data out of the tests.
 
     ``get_server_config`` reads ``$XDG_CONFIG_HOME/hivemind-core/server.json``.
-    On a machine that actually runs a hub that file exists, so tests asserting
+    On a machine that actually runs hivemind-core that file exists, so tests asserting
     on "the default config" silently read local settings and fail only for the
     person who has a deployment. CI never saw it.
 

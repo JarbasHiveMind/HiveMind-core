@@ -1,6 +1,6 @@
 # AGENTS.md — HiveMind-core
 
-HiveMind-core is the hub of a HiveMind network. It listens for satellite connections, runs the Noise handshake and the admission chain that decides what each client may send, routes messages between satellites and the agent backend (OpenVoiceOS or another plugin), and owns the client database. The wire protocol lives in `hivemind_bus_client`. Plugin contracts live in `hivemind-plugin-manager`. User docs are in `docs/` (start at `docs/index.md`).
+HiveMind-core is the server of a HiveMind mesh. It listens for satellite connections, runs the Noise handshake and the admission chain that decides what each client may send, routes messages between satellites and the agent backend (OpenVoiceOS or another plugin), and owns the client database. The wire protocol lives in `hivemind_bus_client`. Plugin contracts live in `hivemind-plugin-manager`. User docs are in `docs/` (start at `docs/index.md`).
 
 ## Repository map
 
@@ -13,7 +13,7 @@ HiveMind-core is the hub of a HiveMind network. It listens for satellite connect
 | `hivemind_core/database.py` | `ClientDatabase`, a wrapper over a database plugin |
 | `hivemind_core/scripts.py` | the `hivemind-core` CLI |
 | `tests/` | unit tests |
-| `tests/e2e/` | tests that start a real hub through `hivescope`; do not add a second test directory |
+| `tests/e2e/` | tests that start a real server through `hivescope`; do not add a second test directory |
 | `docs/` | user documentation |
 
 ## Setup and tests
@@ -44,7 +44,7 @@ uv pip install --python .venv/bin/python --prerelease=allow -e ".[test,integrati
 
 ## Rules that the code enforces
 
-- Wire back-compat is load-bearing. The hub talks to clients of older and newer library versions at the same time. Never change the wire shape of an existing `HiveMessageType`, and never add a bus message type. Decoding stays tolerant of fields that a legacy client omits.
+- Wire back-compat is load-bearing. The server talks to clients of older and newer library versions at the same time. Never change the wire shape of an existing `HiveMessageType`, and never add a bus message type. Decoding stays tolerant of fields that a legacy client omits.
 - Admission fails closed. `PolicyChain` turns a policy exception into a `policy_error` deny. A chain that does not build becomes `DenyAllPolicy`. When a decision is missing, deny with an existing code (`BACKEND_UNAVAILABLE`, `MALFORMED_PAYLOAD` in `policy.py`). Never add a path that forwards a message without a policy decision.
 - `MessageTypeACLPolicy` and `DefaultSessionPolicy` always run first. Configuration cannot remove them.
 - The Noise handshake is the only key exchange. TLS on a transport is optional and is not the security layer.

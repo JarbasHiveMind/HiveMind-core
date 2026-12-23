@@ -1,4 +1,4 @@
-"""The hub treats the utterance entry topic ``ovos.utterance.handle``
+"""The server treats the utterance entry topic ``ovos.utterance.handle``
 (OVOS-PIPELINE-1 §9.1) exactly like the legacy ``recognizer_loop:utterance``:
 transformers run, a cancellation is honoured, QUERY extraction works, and the
 ``add-client`` hint names both."""

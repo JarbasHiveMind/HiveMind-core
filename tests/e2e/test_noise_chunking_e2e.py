@@ -1,10 +1,10 @@
 """Multi-frame Noise chunking e2e: a satellite sends a bus message larger
-than a single Noise frame; the hub reassembles it before it hits the agent
+than a single Noise frame; the server reassembles it before it hits the agent
 bus. Reproduces the voice-relay scenario (a base64-encoded audio blob
 attached to ``recognizer_loop:b64_transcribe``) that motivated the
 hivemind_bus_client 1.1.0a1 / hivemind-websocket-protocol 1.0.1a1 co-release:
 the client now splits an oversized payload into multiple Noise frames on
-send, and the hub must reassemble them byte-identical on receive.
+send, and the server must reassemble them byte-identical on receive.
 """
 
 import base64
@@ -72,13 +72,13 @@ def _round_trip(payload_size: int):
 def test_large_message_exceeding_single_noise_frame_reassembles_byte_identical():
     """~300KB base64 payload (the voice-relay #45 scenario) exceeds a single
     Noise frame and requires the client to split it into multiple frames and
-    the hub to reassemble them.
+    the server to reassemble them.
     """
     _round_trip(300_000)
 
 
 def test_multi_chunk_ten_second_audio_sized_message_reassembles_byte_identical():
     """~320KB payload, roughly a 10s-audio-sized transcription blob,
-    exercising more than two Noise frames of reassembly on the hub side.
+    exercising more than two Noise frames of reassembly on the server side.
     """
     _round_trip(320_000)

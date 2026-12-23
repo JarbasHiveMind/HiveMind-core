@@ -1,10 +1,10 @@
-"""INTERCOM addressed to the hub must decrypt (HIVEMIND-CRYPTO-1 §4).
+"""INTERCOM addressed to the server must decrypt (HIVEMIND-CRYPTO-1 §4).
 
 ``HiveMessageBusClient.emit_intercom`` produces a **hybrid** envelope: a random
 AES-256-GCM key encrypts the payload and RSA encrypts only that key, because raw
 RSA cannot carry more than one block. hivemind-core used to RSA-decrypt the
 ``ciphertext`` field directly and never looked at ``encrypted_key``, so every
-INTERCOM a client addressed to the hub failed to decrypt and was dropped.
+INTERCOM a client addressed to the server failed to decrypt and was dropped.
 
 Peer-to-peer INTERCOM was never affected: core relays a frame addressed to
 someone else without opening it.

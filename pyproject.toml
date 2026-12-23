@@ -40,8 +40,8 @@ dependencies = [
     # node's server-side key on first upstream connect and breaks every pinned
     # downstream peer, so the floor must move with it.
     # 1.1.0a1 adds transparent multi-frame Noise chunking (send_message splits
-    # oversized payloads, the client reassembles them); the hub relies on this
-    # floor for its own hub-side reassembly of inbound multi-frame messages.
+    # oversized payloads, the client reassembles them); the server relies on this
+    # floor for its own server-side reassembly of inbound multi-frame messages.
     # 1.3.2a2 adds the first_chunk_size argument of send_message.
     "hivemind_bus_client>=1.3.2a2,<2.0.0",
     "ovos_utils>=0.0.33,<1.0.0",
