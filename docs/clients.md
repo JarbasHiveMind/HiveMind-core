@@ -155,7 +155,7 @@ Each command that takes `NODE_ID` also accepts the access key. Without `NODE_ID`
 | `set-metadata NODE_ID` | set client metadata: `--metadata JSON`, `--key K --value V`, or `--unset K` |
 | `reset-noise-pin NODE_ID` | forget the pinned Noise static key of a client |
 | `derive-psk --password P --node-id ID` | print the Noise pre-shared key for a device that cannot run argon2id |
-| `migrate-db --from MODULE --to MODULE` | copy all clients to another database backend; the source stays as it is |
+| `migrate-db --from MODULE --to MODULE [--replace]` | copy all clients to another database backend; the source stays as it is. The command stops and writes nothing when the target holds another client with the same id. With `--replace`, it replaces that client |
 | `policy list`, `policy test KEY TYPE` | show the policy chain, or test one message type for one client |
 | `print-config` | print the configuration |
 | `listen` | start the hub |
