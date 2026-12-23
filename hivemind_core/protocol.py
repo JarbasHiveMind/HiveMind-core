@@ -4108,9 +4108,8 @@ class HiveMindListenerProtocol:
 
         try:
             executor.submit(run)
-        except RuntimeError:
-            LOG.warning(f"{label} from {client.peer} declined: "
-                        "the query pool is shut down")
+        except RuntimeError as e:  # the pool is shut down, or no thread can start
+            LOG.warning(f"{label} from {client.peer} declined: {e}")
             self._release_query_slot(executor)
             if on_declined is not None:
                 on_declined()
