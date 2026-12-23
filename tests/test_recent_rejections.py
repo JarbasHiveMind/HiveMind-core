@@ -18,6 +18,8 @@ def _make_protocol():
     agent.bus = MagicMock()
     agent.callbacks = MagicMock()
     db = MagicMock()
+    row = MagicMock(api_key="secret-access-key")
+    db.get_client_by_api_key.return_value = db.refresh.return_value = row
     return HiveMindListenerProtocol(agent_protocol=agent, db=db)
 
 
