@@ -272,7 +272,7 @@ def test_a_waiting_message_that_fails_closes_its_own_connection(
         assert _utterances(master) == ["holder"]
 
 
-@pytest.mark.parametrize("oversized", ["utterance", "binary"])
+@pytest.mark.parametrize("oversized", ["utterance", "binary", "metadata"])
 def test_a_connection_that_sends_too_much_while_it_waits_is_closed(
         master, satellites, oversized):
     a = satellites()
@@ -287,6 +287,9 @@ def test_a_connection_that_sends_too_much_while_it_waits_is_closed(
     assert codes == []
     if oversized == "binary":
         b.send(HiveMessage(HiveMessageType.BINARY, bytes(3000)))
+    elif oversized == "metadata":
+        b.send(HiveMessage(HiveMessageType.BINARY, b"1",
+                           metadata={"text": "x" * 3000}))
     else:
         _ask(b, "x" * 1000)
         _ask(b, "x" * 1000)

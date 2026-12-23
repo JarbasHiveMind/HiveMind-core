@@ -2206,8 +2206,10 @@ class HiveMindListenerProtocol:
         if client._waiting is not None and not client._closed:
             if not self._payload_is_usable(message, client):
                 return
-            size = len(message.payload if message.msg_type == HiveMessageType.BINARY
-                       else message.serialize())
+            if message.msg_type == HiveMessageType.BINARY:
+                size = len(message.payload) + len(json.dumps(message.metadata))
+            else:
+                size = len(message.serialize())
         with self._identity_lock:
             if client._closed:
                 # a replaced connection can still flush what it had buffered
