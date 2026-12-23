@@ -56,6 +56,18 @@ def _binary_frame(msg_type: str, payload: bytes) -> bytes:
     return frame[:-2] + payload
 
 
+#: routes that are no list of hops (HIVEMIND-MSG-1 §5.1)
+WRONG_ROUTES = {
+    "a-string": "text",
+    "an-object": {"a": 1},
+    "a-number": 5,
+    "source-is-a-list": [{"source": [1]}],
+    "source-is-an-object": [{"source": {"a": 1}}],
+    "targets-is-a-number": [{"source": "a", "targets": 5}],
+    "targets-is-a-string": [{"source": "a", "targets": "text"}],
+    "target-is-a-list": [{"source": "a", "targets": [[1]]}],
+}
+
 #: frames an authenticated peer can put on an established session that are
 #: not readable as a HiveMessage
 UNREADABLE_FRAMES = {
@@ -70,6 +82,19 @@ UNREADABLE_FRAMES = {
     "binary-garbage": b"\xff" * 10,
     "binary-bus-payload-is-a-list": _binary_frame(HiveMessageType.BUS, b"[1, 2]"),
 }
+
+UNREADABLE_FRAMES.update({
+    f"route/{label}": json.dumps({
+        "msg_type": "propagate", "route": route, "payload": {
+            "msg_type": "ping", "payload": {"flood_id": "f1", "peer": "sat"}}})
+    for label, route in WRONG_ROUTES.items()
+})
+UNREADABLE_FRAMES.update({
+    f"binary-route/{label}": _binary_frame(HiveMessageType.PROPAGATE, json.dumps({
+        "msg_type": "ping", "route": route,
+        "payload": {"flood_id": "f1", "peer": "sat"}}).encode())
+    for label, route in WRONG_ROUTES.items()
+})
 
 #: HELLO and HANDSHAKE frames whose payload is not a JSON object
 MALFORMED_HANDSHAKE_FRAMES = {
@@ -93,6 +118,17 @@ MALFORMED_HANDSHAKE_FRAMES.update({
         "payload-is-a-json-string": b'"text"',
         "payload-is-not-json": b"\xff\xfe",
     }.items()
+})
+MALFORMED_HANDSHAKE_FRAMES.update({
+    f"{msg_type}/route/{label}": json.dumps(
+        {"msg_type": msg_type, "payload": {}, "route": route})
+    for msg_type in ("hello", "shake") for label, route in WRONG_ROUTES.items()
+})
+MALFORMED_HANDSHAKE_FRAMES.update({
+    f"binary-{msg_type.value}/route/{label}": _binary_frame(
+        msg_type, json.dumps({"route": route}).encode())
+    for msg_type in (HiveMessageType.HELLO, HiveMessageType.HANDSHAKE)
+    for label, route in WRONG_ROUTES.items()
 })
 
 
@@ -184,6 +220,14 @@ class TestEstablishedSessionDropsTheFrame(unittest.TestCase):
                 injected = _injected_utterances(protocol)
                 self.assertEqual(len(injected), 1)
                 self.assertEqual(injected[0].data["utterances"], ["still here"])
+
+    def test_a_hop_that_names_no_peer_is_not_refused(self):
+        client = _make_client(_make_protocol(), established=True)
+        for route in (["text"], [{}], [{"source": None, "targets": None}], None, []):
+            with self.subTest(route=route):
+                client.noise_transport.decrypt_frame.return_value = json.dumps(
+                    {"msg_type": "ping", "payload": {}, "route": route})
+                self.assertEqual(client.decode(b"noise-frame").route, [])
 
     def test_a_body_that_is_not_utf8_is_dropped(self):
         protocol = _make_protocol()
