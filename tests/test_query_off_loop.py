@@ -15,6 +15,7 @@ import threading
 import time
 from unittest.mock import MagicMock
 
+import pytest
 from ovos_bus_client.message import Message
 from ovos_plugin_manager.transformer_services import (
     DialogTransformersService, MetadataTransformersService,
@@ -293,6 +294,81 @@ def test_queued_jobs_start_in_arrival_order():
         time.sleep(0.01)
     assert _wait_for(lambda: len(started) == count, timeout=10.0)
     assert started == list(range(count))
+
+
+def test_a_new_job_does_not_pass_a_waiting_one():
+    """The new jobs arrive at the moment when the slot becomes free."""
+    order = list(range(22))
+    out_of_order = 0
+    deadline = time.monotonic() + 60
+    for _ in range(200):
+        assert time.monotonic() < deadline
+        pool = _DaemonWorkerPool(1, "hm-order")
+        started, end_first, done = [], threading.Event(), threading.Event()
+
+        def job(index):
+            def run():
+                started.append(index)
+                if index == 0:
+                    end_first.wait(5)
+                if len(started) == len(order):
+                    done.set()
+            return run
+
+        for index in order:
+            if index == 2:
+                end_first.set()
+            pool.submit(job(index))
+        assert done.wait(5)
+        out_of_order += started != order
+    assert out_of_order == 0
+
+
+def test_no_more_jobs_than_workers_run_at_once():
+    pool = _DaemonWorkerPool(3, "hm-limit")
+    lock, running, counts = threading.Lock(), set(), []
+
+    def job(index):
+        def run():
+            with lock:
+                running.add(index)
+                counts.append(len(running))
+            time.sleep(0.01)
+            with lock:
+                running.remove(index)
+        return run
+
+    for index in range(30):
+        pool.submit(job(index))
+    assert _wait_for(lambda: len(counts) == 30)
+    assert max(counts) == 3
+
+
+def test_a_job_that_fails_passes_its_slot(monkeypatch):
+    monkeypatch.setattr(threading, "excepthook", lambda args: None)
+    pool = _DaemonWorkerPool(1, "hm-fail")
+    ran = threading.Event()
+    pool.submit(lambda: 1 / 0)
+    pool.submit(ran.set)
+    assert ran.wait(5)
+
+
+@pytest.mark.parametrize("busy", [False, True])
+def test_a_thread_that_does_not_start_takes_no_slot(monkeypatch, busy):
+    pool = _DaemonWorkerPool(1, "hm-start")
+    release, ran = threading.Event(), threading.Event()
+    if busy:
+        pool.submit(lambda: release.wait(5))
+    with monkeypatch.context() as patched:
+        patched.setattr(threading.Thread, "start",
+                        MagicMock(side_effect=RuntimeError("can't start new thread")))
+        with pytest.raises(RuntimeError):
+            pool.submit(lambda: None)
+
+    release.set()
+    pool.submit(ran.set)
+
+    assert ran.wait(5)
 
 
 _STUCK_BACKEND_SCRIPT = """
