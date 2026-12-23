@@ -396,6 +396,8 @@ class HiveMindClientConnection:
     # on the admission hot path. Not part of the public field set.
     _resolved_user: Optional[Client] = field(default=None, init=False, repr=False)
     _resolved_user_ts: float = field(default=0.0, init=False, repr=False)
+    # id of the row, kept over a read that found nothing
+    _row_id: Optional[int] = field(default=None, init=False, repr=False)
 
     # Appended to ``peer`` when another live connection already owns the same
     # ``name::session_id`` string. See ``handle_hello_message``.
@@ -506,23 +508,32 @@ class HiveMindClientConnection:
         Looks up by ``client_id`` (via ``db.refresh``) when available,
         falling back to the api-key path otherwise. Exceptions from the
         DB propagate — callers fail-closed.
+
+        The id is kept when a read returns None, which some backends do for
+        a failed read: a revoked row no longer has the access key, so a
+        lookup by key would never find the revoke.
         """
         if (not force
                 and self._resolved_user is not None
                 and time.time() - self._resolved_user_ts <= ttl):
             return self._resolved_user
-        client_id = getattr(self._resolved_user, "client_id", None)
-        if client_id is not None:
-            user = db.refresh(client_id)
+        self._keep_row_id()
+        if self._row_id is not None:
+            user = db.refresh(self._row_id)
         else:
             user = db.get_client_by_api_key(self.key)
         self._resolved_user = user
         self._resolved_user_ts = time.time()
         return self._resolved_user
 
+    def _keep_row_id(self) -> None:
+        if self._resolved_user is not None:
+            self._row_id = getattr(self._resolved_user, "client_id", None)
+
     def invalidate_user(self) -> None:
         """Drop the cached resolved user so the next ``resolve_user`` call
         forces a fresh DB lookup."""
+        self._keep_row_id()
         self._resolved_user = None
         self._resolved_user_ts = 0.0
 
@@ -1001,7 +1012,7 @@ class HiveMindListenerProtocol:
         "invalid_noise_frame", "unencrypted_frame", "internal_error",
         "illegal_broadcast", "illegal_propagate", "illegal_query",
         "illegal_cascade", "illegal_escalate", "malformed_frame",
-        "handshake_rate_limited", "client_revoked", "client_row_missing",
+        "handshake_rate_limited", "client_revoked",
         "other",
     })
     # backing store for ``recent_rejections``; None so a bypass-built
@@ -1801,21 +1812,19 @@ class HiveMindListenerProtocol:
 
     def _close_if_revoked(self, client: HiveMindClientConnection,
                           user: Optional[Client]) -> bool:
-        """Close the connection when ``user``, the row of ``client``, grants
-        nothing any more. The other fields of a revoked row say nothing: a
-        backend leaves them at their defaults, which grant PROPAGATE.
+        """Close the connection when ``user``, the row of ``client``, is
+        revoked. The other fields of a revoked row say nothing: a backend
+        leaves them at their defaults, which grant PROPAGATE.
+
+        No row is not a revoke. The plugins keep the row of a revoked client,
+        and some report a failed read as no row; a close would then cut off a
+        client for a database fault.
         """
-        if user is None:
-            # Removed, or a backend that reports a failed read as no row. The
-            # client may try again, and the transport then looks it up afresh.
-            code, reason, reason_code = 1011, "client not in the database", "client_row_missing"
-        elif user.api_key == REVOKED_API_KEY:
-            code, reason, reason_code = 1008, "invalid api key", "client_revoked"
-        else:
+        if user is None or user.api_key != REVOKED_API_KEY:
             return False
-        LOG.warning(f"closing {client.peer}: {reason_code}")
-        self.record_rejection(client, code, reason_code)
-        close_connection(client, code, reason)
+        LOG.warning(f"closing {client.peer}: its access key was revoked")
+        self.record_rejection(client, 1008, "client_revoked")
+        close_connection(client, 1008, "invalid api key")
         return True
 
     def update_last_seen(self, client: HiveMindClientConnection):
@@ -1829,19 +1838,25 @@ class HiveMindListenerProtocol:
             last_update = self._last_seen_updates.get(client.key)
             if last_update is not None and mono_now - last_update < update_interval:
                 return
-        with self.db:
-            user = self._fresh_row(client)
-            if user is None:
-                # key was revoked / never existed — nothing to update
-                LOG.debug(f"can not update last seen, no client for key: {client.key}")
-                self._last_seen_updates.pop(client.key, None)
-                self._close_if_revoked(client, client.resolve_user(self.db))
-                return
-            user.last_seen = time.time()
-            LOG.debug(f"updated last seen timestamp: {client.key} - {user.last_seen}")
-            self.db.update_item(user)
-            if mono_now is not None:
-                self._last_seen_updates[client.key] = mono_now
+        try:
+            with self.db:
+                user = self._fresh_row(client)
+                if user is None:
+                    # revoked, gone or unreadable: nothing to update
+                    LOG.debug(f"can not update last seen, no row for {client.peer}")
+                    self._last_seen_updates.pop(client.key, None)
+                    self._close_if_revoked(client, client.resolve_user(self.db))
+                    return
+                user.last_seen = time.time()
+                LOG.debug(f"updated last seen timestamp: {client.peer} - {user.last_seen}")
+                self.db.update_item(user)
+        except Exception:
+            # the caller can be a keepalive callback, where an exception
+            # drops the connection
+            LOG.exception(f"can not update last seen of {client.peer}")
+            return
+        if mono_now is not None:
+            self._last_seen_updates[client.key] = mono_now
 
     def handle_client_disconnected(self, client: HiveMindClientConnection):
         client.disconnected = True
@@ -2073,10 +2088,11 @@ class HiveMindListenerProtocol:
             else:
                 if self._close_if_revoked(client, user):
                     return
-                client.is_admin = user.is_admin
-                client.can_broadcast = user.can_broadcast
-                client.can_propagate = user.can_propagate
-                client.can_escalate = user.can_escalate
+                if user is not None:
+                    client.is_admin = user.is_admin
+                    client.can_broadcast = user.can_broadcast
+                    client.can_propagate = user.can_propagate
+                    client.can_escalate = user.can_escalate
 
         # update internal peer ID
         message.update_source_peer(client.peer)
