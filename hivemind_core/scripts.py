@@ -752,11 +752,25 @@ def migrate_db(from_module, to_module):
     cfg = {"name": "clients", "subfolder": "hivemind-core"}
     src = ClientDatabase(config={"module": from_module, from_module: cfg})
     dst = ClientDatabase(config={"module": to_module, to_module: cfg})
-    migrated = 0
-    for client in src:
-        dst.db.add_item(client)
-        migrated += 1
-    dst.sync()
+    clients = list(src)
+    for client in clients:
+        if not dst.db.add_item(client):
+            raise click.ClickException(
+                f"{to_module} refused client {client.client_id}; "
+                f"the migration is not complete.")
+    if not dst.db.commit():
+        raise click.ClickException(
+            f"{to_module} could not save the clients; nothing was migrated.")
+    # a new instance reads what was stored, not what this process holds
+    stored = ClientDatabase(config={"module": to_module, to_module: cfg})
+    missing = [c.client_id for c in clients
+               if getattr(stored.get_client_by_id(c.client_id), "api_key", None)
+               != c.api_key]
+    if missing:
+        raise click.ClickException(
+            f"{to_module} does not hold {len(missing)} of {len(clients)} "
+            f"client(s) after the write: {missing}")
+    migrated = len(clients)
     print(f"Migrated {migrated} client(s) from {from_module} to {to_module}.")
 
 
