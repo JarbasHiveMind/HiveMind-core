@@ -87,6 +87,8 @@ After the handshake, a malformed message never closes the connection (HIVEMIND-M
 
 A connection gets `malformed_message_limit` replies (default `10`) in a window of `malformed_message_window` seconds (default `60`). The server drops the further malformed messages of that window without a reply. It then writes one log line with their number, when the next window starts or when the client disconnects. Correct messages from the same connection are handled as usual. A message that the server cannot read at all counts too, and gets a log line but no reply.
 
+A PING inside another message must name its flood and its peer, each with a text that is not empty. The server ignores any other PING: it sends no reply, does not forward it and does not count it (HIVEMIND-MSG-1 §4).
+
 ## Inbound gates
 
 Each frame from a connected client passes these gates in this order. A frame that fails a gate goes no further.

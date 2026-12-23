@@ -16,7 +16,7 @@ stays up.
 """
 import json
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from ovos_bus_client.message import Message
 from ovos_bus_client.session import Session
@@ -252,25 +252,28 @@ class TestNestedPayloadOfAWrongType(unittest.TestCase):
         self.assertNotIn("malformed_payload", _sent(client))
         client.disconnect.assert_not_called()
 
-    def test_a_ping_without_an_id_is_ignored(self):
-        """It is not malformed, but it names no flood or no peer to answer."""
-        for ping in ({}, {"flood_id": "f1"}, {"peer": "sat"}):
-            with self.subTest(ping=ping):
-                client, other = self._receive(
-                    {"msg_type": "propagate", "payload": {
-                        "msg_type": "ping", "payload": ping}})
-                client.send_msg.assert_not_called()
-                other.send_msg.assert_not_called()
-                client.disconnect.assert_not_called()
-
-    def test_a_ping_id_that_is_no_text(self):
-        for field in ("flood_id", "peer"):
-            for value in ([1], {"a": 1}, 5, 0, True, None, ""):
-                ping = {"flood_id": "f1", "peer": "sat", field: value}
-                with self.subTest(ping=ping):
-                    self._assert_dropped(
-                        {"msg_type": "propagate", "payload": {
+    def test_a_ping_without_a_usable_id_is_ignored(self):
+        """HIVEMIND-MSG-1 §4: no reply, no forward, and not a malformed message."""
+        good = {"flood_id": "f1", "peer": "sat"}
+        pings = [{}] + [{"flood_id": "f1"}, {"peer": "sat"}] + [
+            {**good, field: value} for field in good
+            for value in ([1], {"a": 1}, 5, 0, True, None, "")]
+        for wrapper in WRAPPER_TYPES:
+            for ping in pings:
+                with self.subTest(wrapper=wrapper, ping=ping):
+                    client, other = self._receive(
+                        {"msg_type": wrapper, "payload": {
                             "msg_type": "ping", "payload": ping}})
+                    client.send_msg.assert_not_called()
+                    other.send_msg.assert_not_called()
+                    client.disconnect.assert_not_called()
+                    self.assertEqual(client._malformed_count, 0)
+
+    def test_a_ping_with_no_wrapper_reaches_the_handler_of_a_subclass(self):
+        protocol = _make_protocol()
+        with patch.object(protocol, "handle_unknown_message") as handler:
+            self._receive({"msg_type": "ping", "payload": {}}, protocol)
+        handler.assert_called_once()
 
     def test_a_good_ping_is_forwarded(self):
         client, other = self._receive(

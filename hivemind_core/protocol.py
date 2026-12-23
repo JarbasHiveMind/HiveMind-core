@@ -402,6 +402,11 @@ class UnencryptedMessageError(ValueError):
     """
 
 
+class UnusablePingError(ValueError):
+    """Raised for a PING that names no flood or no peer. HIVEMIND-MSG-1 §4: a
+    receiver ignores it."""
+
+
 class MalformedFrameError(ValueError):
     """Raised when a frame that cannot be read as a HiveMessage closes the
     connection: a malformed HELLO or HANDSHAKE, or any unreadable frame that
@@ -2358,11 +2363,11 @@ class HiveMindListenerProtocol:
             payload = node.payload
             if isinstance(payload, HiveMessage) and nested.get("payload", {}) is None:
                 raise MalformedFrameError("a payload must not be null")
-            if node.msg_type == HiveMessageType.PING:
-                # an absent one is for handle_propagate_message to ignore
-                for name in payload.keys() & {"flood_id", "peer"}:
-                    if not (payload[name] and isinstance(payload[name], str)):
-                        raise MalformedFrameError(
+            # nothing reads a PING that has no wrapper
+            if node.msg_type == HiveMessageType.PING and node is not message:
+                for name in ("flood_id", "peer"):
+                    if not (payload.get(name) and isinstance(payload[name], str)):
+                        raise UnusablePingError(
                             f"a PING {name} must be a non-empty string")
             node = payload
 
@@ -2382,6 +2387,9 @@ class HiveMindListenerProtocol:
         """
         try:
             self._probe_payload(message)
+        except UnusablePingError as e:
+            LOG.debug(f"ignoring a PING from {client.peer}: {e} (HIVEMIND-MSG-1 §4)")
+            return False
         except Exception as e:
             if not client.count_malformed():
                 return False
@@ -3395,12 +3403,6 @@ class HiveMindListenerProtocol:
                                   once=False)
             close_connection(client, POLICY_KICK_CLOSE_CODE,
                              "PROPAGATE is not allowed for this client")
-            return
-
-        if (payload.msg_type == HiveMessageType.PING
-                and not {"flood_id", "peer"} <= payload.payload.keys()):
-            LOG.debug(f"ignoring a PING from {client.peer} without a flood_id "
-                      f"or without a peer (HIVEMIND-MSG-1 §4)")
             return
 
         # HIVEMIND-MSG-1 §5 gates *re-forwarding* of a looped message, not local
