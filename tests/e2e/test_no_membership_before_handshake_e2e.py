@@ -89,24 +89,27 @@ def _inbound(master, msg_type):
             if r.direction == "in" and r.msg_type == msg_type]
 
 
-def _received(sock):
-    """The type of each frame that the server sent, up to its answer to a
-    websocket ping, so a frame that is late cannot be missed."""
-    sock.ping("end")
-    types = []
-    while True:
-        opcode, data = sock.recv_data(control_frame=True)
-        if opcode == websocket.ABNF.OPCODE_PONG:
-            return types
-        assert opcode == websocket.ABNF.OPCODE_TEXT, (opcode, data)
-        types.append(json.loads(data)["msg_type"])
-
-
 def _server_side(master):
     """The connection object that the transport holds for the stranger."""
     connection, = [c for c in master.network_protocol._clients
                    if c.name == "stranger"]
     return connection
+
+
+def _received(master, sock):
+    """The type of each frame that the server sent before an end marker. The
+    marker is a HANDSHAKE, which may always leave, and the server's loop sends
+    it after the work that the loop already has. It uses the same queue as
+    each other frame, so it cannot overtake one; a websocket pong can."""
+    master.network_protocol._loop.call_soon_threadsafe(
+        _server_side(master).send,
+        HiveMessage(HiveMessageType.HANDSHAKE, {"end": True}))
+    types = []
+    while True:
+        frame = json.loads(sock.recv())
+        if frame["payload"].get("end"):
+            return types
+        types.append(frame["msg_type"])
 
 
 def _speak(text, **context):
@@ -124,7 +127,7 @@ def test_a_broadcast_reaches_members_only(master, member, stranger):
 
     assert _wait_for(lambda: heard)
     assert heard == [{"utterance": "private"}]
-    assert _received(stranger) == HANDSHAKE_ONLY
+    assert _received(master, stranger) == HANDSHAKE_ONLY
 
 
 def test_a_propagate_and_a_ping_reach_members_only(master, member, stranger):
@@ -138,7 +141,7 @@ def test_a_propagate_and_a_ping_reach_members_only(master, member, stranger):
         HiveMessageType.PING, {"flood_id": "f1", "peer": "admin"})))
 
     assert _wait_for(lambda: {"bus", "ping"} <= set(heard)), heard
-    assert _received(stranger) == HANDSHAKE_ONLY
+    assert _received(master, stranger) == HANDSHAKE_ONLY
 
 
 def test_a_hello_in_the_clear_registers_nothing(master, stranger):
@@ -157,7 +160,7 @@ def test_a_direct_send_waits_for_the_handshake(master, stranger):
 
     connection.send(_speak("private"))
 
-    assert _received(stranger) == HANDSHAKE_ONLY
+    assert _received(master, stranger) == HANDSHAKE_ONLY
 
 
 def test_a_satellite_that_says_hello_first_still_connects(master, member):
