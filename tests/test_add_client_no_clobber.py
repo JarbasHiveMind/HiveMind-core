@@ -1,6 +1,6 @@
 """``add-client`` used to be a silent upsert at the CLI layer: re-running it
 with an access key that already exists would demote an admin client to
-non-admin and reset its password, while still printing success. Since the hub
+non-admin and reset its password, while still printing success. Since the server
 now live-refreshes is_admin/can_* per message, that demotion hits a live
 connection immediately. The CLI must refuse to overwrite an existing,
 explicitly-named access key instead.
@@ -21,7 +21,7 @@ def data_home(tmp_path, monkeypatch):
     The sqlite plugin reads $XDG_DATA_HOME at open time. The mock.patch of
     hivemind_core.config.xdg_data_home this replaces never reached the plugin
     (it imports xdg_utils.xdg_data_home itself), so on a box that runs a real
-    hub the test probed and modified the live database. monkeypatch restores
+    server the test probed and modified the live database. monkeypatch restores
     the environment after each test.
     """
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))

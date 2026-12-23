@@ -304,10 +304,10 @@ class TestUpstreamIsNotThisNode(unittest.TestCase):
             with self.subTest(address=address), \
                     patch.object(self, "LISTENERS", {"hivemind-websocket-plugin": {
                         "host": address, "port": 5678}}), \
-                    patch("socket.gethostname", return_value="my-hub"), \
+                    patch("socket.gethostname", return_value="my-server"), \
                     patch("socket.getaddrinfo", return_value=[
                         (family, socket.SOCK_STREAM, 6, "", (address, 0))]):
-                result, client, hm_protocol = self._connect("my-hub", 5678)
+                result, client, hm_protocol = self._connect("my-server", 5678)
                 self.assertIsNone(result)
                 client.assert_not_called()
                 hm_protocol.bind_upstream.assert_not_called()

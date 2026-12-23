@@ -99,7 +99,7 @@ def test_namespace_is_not_the_secret_key():
 def test_namespace_is_node_salted_and_stable():
     # Same client_id + same node salt -> same token across two separate
     # connection objects; a different node salt -> different token (a session
-    # is not linkable across hubs).
+    # is not linkable across servers).
     same_node_1 = _make_client(client_id=9, public_key="node-A")
     same_node_2 = _make_client(client_id=9, public_key="node-A")
     other_node = _make_client(client_id=9, public_key="node-B")

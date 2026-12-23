@@ -89,7 +89,7 @@ def test_allow_msg_single_type_with_a_target_grants_exactly_one():
 
 
 def test_allow_msg_with_an_unresolved_numeric_target_grants_nothing():
-    """Review finding: on a one-client hub the prompt picks that client
+    """Review finding: on a one-client server the prompt picks that client
     without asking, so a typo target must never fall back to it."""
     _run_add_client()
     result = CliRunner().invoke(_scripts.allow_msg, ["speak", "99"], input="")
@@ -111,9 +111,9 @@ def test_allow_msg_refuses_an_empty_type():
     assert _client().allowed_types == []
 
 
-def test_console_script_typo_target_on_a_one_client_hub_writes_nothing(data_home):
+def test_console_script_typo_target_on_a_one_client_server_writes_nothing(data_home):
     """The review's exact repro through the installed console script:
-    `hivemind-core allow-msg speak 99 </dev/null` on a one-client hub."""
+    `hivemind-core allow-msg speak 99 </dev/null` on a one-client server."""
     _run_add_client()
     env = dict(os.environ, XDG_DATA_HOME=str(data_home))
     script = os.path.join(os.path.dirname(sys.executable), "hivemind-core")

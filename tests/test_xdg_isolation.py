@@ -5,7 +5,7 @@ reason none of them caused: the CLI writes ``clients.db`` under the real
 ``$XDG_DATA_HOME`` because the database plugin imports ``xdg_data_home`` from
 ``ovos_utils.xdg_utils`` into its own namespace, so patching
 ``hivemind_core.config.xdg_data_home`` moves nothing. A developer whose
-database happens to be empty sees green; anyone who has ever run a hub sees
+database happens to be empty sees green; anyone who has ever run hivemind-core sees
 red.
 """
 import os
