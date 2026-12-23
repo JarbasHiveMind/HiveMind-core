@@ -32,6 +32,7 @@ from ovos_utils.log import LOG
 from hivemind_core.config import get_server_config
 from hivemind_bus_client.identity import NodeIdentity
 from hivemind_bus_client.message import HiveMessage, HiveMessageType, HiveMindBinaryPayloadType
+from hivemind_bus_client.exceptions import MetadataTooLarge
 from hivemind_bus_client.serialization import BINARY_ENCODABLE_TYPES, decode_bitstring, get_bitstring
 from hivemind_bus_client.encryption import (SupportedEncodings, SupportedCiphers,
                                             hybrid_decrypt, _norm_encoding)
@@ -647,11 +648,20 @@ class HiveMindClientConnection:
                 # protocol v3: every message (HELLO/HANDSHAKE included) is a Noise
                 # transport message — there is no cleartext v3 session (CRYPTO-1 §3.5)
                 if binarize:
-                    payload = get_bitstring(hive_type=message.msg_type,
-                                            payload=message.payload,
-                                            hivemeta=message.metadata,
-                                            binary_type=message.bin_type).bytes
-                else:
+                    try:
+                        payload = get_bitstring(hive_type=message.msg_type,
+                                                payload=message.payload,
+                                                hivemeta=message.metadata,
+                                                binary_type=message.bin_type).bytes
+                    except MetadataTooLarge as e:
+                        # WIRE-1 §4.1 permits a text frame here. A QUERY answer
+                        # needs it: its metadata holds the node's public key.
+                        if is_bin:
+                            raise  # a BINARY payload has no text form
+                        _log.debug("sending %s as a text frame: %s",
+                                   message.msg_type, e)
+                        binarize = False
+                if not binarize:
                     payload = plaintext if plaintext is not None else message.serialize()
                 # send_message chunks an oversize payload across several Noise
                 # transport messages; a message that fits stays a single frame
@@ -2086,14 +2096,6 @@ class HiveMindListenerProtocol:
 
         Process message from client, decide what to do internally here
         """
-        # BEFORE the debug log below: rendering a HiveMessage calls as_json,
-        # which asserts the payload is a dict, so a frame with a payload of
-        # ``7`` or ``[1, 2]`` crashes on the log line, not in a handler.
-        if not self._payload_is_usable(message, client):
-            return
-
-        LOG.debug(f"message: {message}")
-
         # Refresh is_admin and the can_broadcast/can_propagate/can_escalate
         # grants from the DB once, here, so every privilege-gated decision
         # downstream of this dispatcher (the session NAT in
@@ -2118,6 +2120,16 @@ class HiveMindListenerProtocol:
                     client.can_broadcast = user.can_broadcast
                     client.can_propagate = user.can_propagate
                     client.can_escalate = user.can_escalate
+
+        # After the row check: a revoked client that sends only malformed
+        # messages is closed as well.
+        # Before the debug log below: rendering a HiveMessage calls as_json,
+        # which asserts the payload is a dict, so a frame with a payload of
+        # ``7`` or ``[1, 2]`` crashes on the log line, not in a handler.
+        if not self._payload_is_usable(message, client):
+            return
+
+        LOG.debug(f"message: {message}")
 
         # update internal peer ID
         message.update_source_peer(client.peer)
@@ -2184,35 +2196,26 @@ class HiveMindListenerProtocol:
         raises here instead of inside a handler. Raises whatever the
         reconstruction raises.
 
-        Two things touch the payload of an incoming frame:
+        ``as_dict`` refuses a payload that is not an object, and
+        ``HiveMessage.payload`` rebuilds the bus ``Message`` or the nested
+        ``HiveMessage`` and refuses one that has the wrong shape. Both run on
+        every level, because a wrapper handler reads and serializes the
+        messages inside the wrapper, and forwards them to nodes that read a
+        level deeper. BINARY has no JSON form, and its constructor checks it.
 
-        * ``as_json`` — the ``LOG.debug`` at the top of ``handle_message``
-          renders the message, and ``as_dict`` asserts the payload is a dict.
-        * ``HiveMessage.payload`` — it REBUILDS the payload for the types that
-          carry a nested envelope: a bus ``Message`` for ``BUS`` and
-          ``SHARED_BUS`` (``payload["type"]``), a ``HiveMessage`` for the five
-          wrapper types (``HiveMessage(**payload)``). Both raise on a payload
-          of the wrong shape. Every other type returns the payload as stored
-          and can never raise, so probing unconditionally is free for them —
-          and it removes the audit that the first version of this guard got
-          wrong.
-
-        The walk down the chain is what makes the guard deep enough. A wrapper
-        handler does not stop at ``message.payload``: it reads
-        ``message.payload.payload`` (``handle_propagate_message``,
-        ``handle_escalate_message``, ``_answer_query_locally``) and forwards
-        ``message.payload`` on to the next node, which will read a level deeper
-        again. So every level is rebuilt here, not one. The loop terminates
-        because each step descends one level of an already-parsed JSON object,
-        and json.loads has bounded the depth before this point.
+        The loop ends: each step goes one level down an object that json.loads
+        already read.
         """
-        if message.msg_type != HiveMessageType.BINARY:
-            message.as_dict  # what LOG.debug/__str__ does
         node = message
-        while True:
+        while isinstance(node, HiveMessage):
+            if node.msg_type != HiveMessageType.BINARY:
+                node.as_dict
             payload = node.payload
-            if not isinstance(payload, HiveMessage):
-                return
+            if node.msg_type == HiveMessageType.PING:
+                # the flood caches and the hive map use both as keys
+                for field in ("flood_id", "peer"):
+                    if isinstance(payload.get(field), (list, dict)):
+                        raise MalformedFrameError(f"a PING {field} must be a string")
             node = payload
 
     def _payload_is_usable(self, message: HiveMessage,
@@ -4202,6 +4205,9 @@ class HiveMindListenerProtocol:
             # True: consumed here, not relayed nor escalated.
             LOG.warning(f"INTERCOM from {client.peer} is unencrypted and "
                         f"unsigned: dropping unauthenticated message")
+            return True
+
+        if not self._payload_is_usable(inner, client):
             return True
 
         if inner.msg_type == HiveMessageType.BUS:
