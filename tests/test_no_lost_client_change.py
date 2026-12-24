@@ -3,6 +3,7 @@
 Each test lets a second ``ClientDatabase``, as in another process, write
 between the read and the write of the first one.
 """
+import json
 from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
@@ -257,3 +258,22 @@ def test_the_server_warns_about_a_plugin_that_can_lose_a_change(atomic):
         with pytest.raises(KeyError):
             service.run()
     assert log.warning.called is not atomic
+
+
+@pytest.mark.parametrize("method", ["insert_item", "get_client_by_api_key"])
+def test_add_client_does_not_blame_the_key_for_a_damaged_record(open_db, db, monkeypatch, method):
+    """Redis raises JSONDecodeError for one, a ValueError like a refused key."""
+    before = _rows(open_db)
+
+    def damaged(self, *args):
+        raise json.JSONDecodeError("damaged record", "{", 1)
+
+    monkeypatch.setattr(type(db.db), method, damaged)
+    monkeypatch.setattr(scripts, "ClientDatabase", open_db)
+    result = CliRunner().invoke(scripts.hmcore_cmds,
+                                ["add-client", "--access-key", "new-key"])
+
+    assert result.exit_code == 1
+    assert "is not an access key" not in f"{result.output} {result.exception}"
+    assert "Credentials added" not in result.output
+    assert _rows(open_db) == before
