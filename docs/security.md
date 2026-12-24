@@ -69,6 +69,12 @@ When the server cannot read the pin from the database, it refuses the connection
 
 The `pubkey` in the HELLO of a client is a second pin, for INTERCOM signatures. The server accepts only the PEM text of an RSA public key there. It ignores any other value, and it treats an empty string as "no key".
 
+### INTERCOM through a relay
+
+A satellite behind a relay can send an INTERCOM to the server. The server finds the sender by the signature: it compares the signature with the INTERCOM key of each client in its database. The satellite must therefore have connected directly to this server before, with its own access key. The server drops the message when no key matches, when the access of the sender is revoked, or when it cannot read the database.
+
+The message runs with the rights of the relay, and its `source` is the relay. An answer goes to the relay, which can read it. A relayed INTERCOM can carry only a bus message. The server drops each other type.
+
 ### Handshake rate limit
 
 The rate limit is a defence against password guesses. The server counts failed handshakes for each access key and for each source IP inside a sliding window. When a count reaches its limit, the server refuses the next handshake from that key or that IP before it sends Noise message 2. The refusal lasts until the oldest failure leaves the window. A successful handshake does not reset a count.

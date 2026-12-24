@@ -205,6 +205,15 @@ def _holds_key(user: Client, key: str) -> bool:
     return user.api_key == key and user.api_key != REVOKED_API_KEY
 
 
+def _is_signed_by(pubkey: str, ciphertext: bytes, signature: str) -> bool:
+    """Whether the base64 ``signature`` of ``ciphertext`` was made with the
+    private key of ``pubkey``. A value that can not be read is not signed."""
+    try:
+        return verify_RSA(pubkey, ciphertext, pybase64.b64decode(signature))
+    except Exception:
+        return False
+
+
 def _handshake_failure_text(exc: BaseException) -> str:
     """Name the exception even when it carries no message.
 
@@ -2718,6 +2727,26 @@ class HiveMindListenerProtocol:
                 f"cannot persist the INTERCOM pin for {client.peer}: {e}") from e
         self.trusted_pubkeys[client.key] = pubkey
 
+    def _signer_of_relayed_intercom(self, ciphertext: bytes,
+                                    signature: str) -> Optional[Client]:
+        """The client whose pinned key made ``signature``, or None.
+
+        The rows are read, not ``trusted_pubkeys``: a revoke clears the pin in
+        the row, and the copy in memory stays until a restart.
+
+        Raises IntercomPinUnavailable when the rows cannot be read.
+        """
+        try:
+            rows = list(self.db)
+        except Exception as e:
+            raise IntercomPinUnavailable(
+                f"cannot read the INTERCOM pins: {e}") from e
+        for row in rows:
+            pinned = row.metadata.get("intercom_pubkey")
+            if pinned and _is_signed_by(pinned, ciphertext, signature):
+                return row
+        return None
+
     # ------------------------------------------------- protocol v3 (Noise)
     def _get_pinned_client_noise_key(self, client: HiveMindClientConnection) -> Optional[str]:
         """Pinned Noise static public key for this client identity, if any.
@@ -4387,49 +4416,50 @@ class HiveMindListenerProtocol:
             return False
 
         pload = message.payload
+        relayed_from = None  # the row of the signer, when a relay delivers
         if isinstance(pload, dict) and "ciphertext" in pload:
             try:
                 ciphertext = pybase64.b64decode(pload["ciphertext"])
                 signature = pload.get("signature")
 
                 # HIVEMIND-CRYPTO-1 §4 - the origin signature MUST verify
-                # against the TOFU-pinned public key (pinned from the
-                # client's HELLO). Without a pinned/known pubkey, or without
-                # a signature, the origin cannot be authenticated at all -
-                # fail closed and drop rather than dispatch unverified.
+                # against a pinned public key of the originator. That is the
+                # client of this connection, or a client whose message a relay
+                # delivers. Nothing in the frame says which one, because a
+                # relay could write a false name there: the key that verifies
+                # the signature names the originator. Without a known key, or
+                # without a signature, fail closed and drop.
                 # A rejection returns True: the frame is consumed here, it is
                 # not relayed to peers nor escalated upstream.
-                try:
-                    pub = self._pinned_intercom_key(client) or client.pub_key
-                except IntercomPinUnavailable as e:
-                    LOG.error(f"INTERCOM from {client.peer} dropped: {e}")
-                    return True
-                if not pub:
-                    LOG.warning(f"INTERCOM from {client.peer} has no pinned/known "
-                                f"public key: dropping unverifiable origin")
-                    return True
                 if not signature:
                     LOG.warning(f"INTERCOM from {client.peer} has no signature: "
                                 f"dropping unverifiable origin")
                     return True
-
                 try:
-                    verified = verify_RSA(pub, ciphertext, pybase64.b64decode(signature))
-                except Exception:
-                    verified = False
-                if not verified:
-                    LOG.error(f"INTERCOM signature verification failed for "
-                              f"{client.peer}: dropping forged/mismatched message")
+                    pub = self._pinned_intercom_key(client) or client.pub_key
+                    if pub and _is_signed_by(pub, ciphertext, signature):
+                        # first verified sighting pins the key for this
+                        # identity; a pin that cannot be persisted is no pin,
+                        # so the frame is dropped rather than dispatched on a
+                        # promise
+                        if client.key not in self.trusted_pubkeys:
+                            self._pin_intercom_key(client, pub)
+                    else:
+                        relayed_from = self._signer_of_relayed_intercom(
+                            ciphertext, signature)
+                        if relayed_from is None and not pub:
+                            LOG.warning(f"INTERCOM from {client.peer} has no "
+                                        f"pinned/known public key: dropping "
+                                        f"unverifiable origin")
+                            return True
+                        if relayed_from is None:
+                            LOG.error(f"INTERCOM signature verification failed for "
+                                      f"{client.peer}: it matches the pinned key "
+                                      f"of no client, dropping the message")
+                            return True
+                except IntercomPinUnavailable as e:
+                    LOG.error(f"INTERCOM from {client.peer} dropped: {e}")
                     return True
-                # first verified sighting pins the key for this identity; a
-                # pin that cannot be persisted is no pin, so the frame is
-                # dropped rather than dispatched on a promise
-                if client.key not in self.trusted_pubkeys:
-                    try:
-                        self._pin_intercom_key(client, pub)
-                    except IntercomPinUnavailable as e:
-                        LOG.error(f"INTERCOM from {client.peer} dropped: {e}")
-                        return True
 
                 private_key = load_RSA_key(self.identity.private_key)
 
@@ -4472,6 +4502,18 @@ class HiveMindListenerProtocol:
 
         if not self._payload_is_usable(inner, client):
             return True
+
+        # The inner message runs with the rights of ``client``, as every
+        # message from below a relay does (HIVEMIND-NODE-1 §3.3). A relay
+        # cannot read an INTERCOM, so it cannot refuse a BROADCAST that its
+        # satellite has no right to send: only a BUS message passes.
+        if relayed_from is not None:
+            if inner.msg_type != HiveMessageType.BUS:
+                LOG.warning(f"dropping the {inner.msg_type} in an INTERCOM of "
+                            f"'{relayed_from.name}' that {client.peer} relayed: "
+                            f"only a bus message can pass a relay")
+                return True
+            LOG.debug(f"INTERCOM of '{relayed_from.name}' relayed by {client.peer}")
 
         if inner.msg_type == HiveMessageType.BUS:
             self.handle_bus_message(inner, client)

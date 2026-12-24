@@ -66,7 +66,6 @@ def mesh():
         mesh.topology.stop_all()
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="HiveMind-core#498")
 @pytest.mark.parametrize("wrapper", [HiveMessageType.PROPAGATE,
                                      HiveMessageType.ESCALATE])
 def test_the_intercom_of_a_known_satellite_arrives_through_a_relay(mesh, wrapper):
@@ -89,3 +88,70 @@ def test_the_intercom_of_an_unknown_satellite_is_refused(mesh):
     mesh.send(mesh.unknown, mesh.envelope(mesh.unknown))
 
     assert mesh.arrived is None
+
+
+def test_the_intercom_of_a_revoked_satellite_is_refused(mesh):
+    """The server still has the key in memory, from the time before."""
+    key = mesh.known.identity.access_key
+    assert key in mesh.master.hm_protocol.trusted_pubkeys
+    mesh.master.revoke_satellite(key)
+
+    mesh.send(mesh.known, mesh.envelope(mesh.known))
+
+    assert mesh.arrived is None
+
+
+def test_the_intercom_is_refused_when_the_pins_are_unreadable(mesh, monkeypatch):
+    def fail(_):
+        raise OSError("database down")
+
+    monkeypatch.setattr(type(mesh.master.db), "__iter__", fail)
+
+    mesh.send(mesh.known, mesh.envelope(mesh.known))
+
+    assert mesh.arrived is None
+
+
+def test_a_relay_can_not_name_another_sender(mesh):
+    """The relay signs a message that says it is from S0."""
+    claim = HiveMessage(HiveMessageType.BUS, payload=Message(
+        UTTERANCE, {"utterances": ["hello"]},
+        {"source": "S0::abc", "peer": "S0::abc"}))
+    intercom = mesh.envelope(mesh.relay.upstream, claim)
+    intercom.update_source_peer("S0::abc")
+
+    mesh.send(mesh.relay.upstream, intercom)
+
+    assert mesh.arrived.context["source"] == mesh.relay.upstream.peer
+    assert mesh.arrived.context["peer"] == mesh.relay.upstream.peer
+
+
+def test_the_relay_needs_the_right_to_send_the_message(mesh):
+    """A relay that repeats a message of S0 gets no right that it lacks."""
+    mesh.master.update_satellite(mesh.relay.upstream.identity.access_key,
+                                 allowed_types=[])
+    mesh.master.hm_protocol.clients[mesh.relay.upstream.peer].invalidate_user()
+
+    mesh.send(mesh.relay.upstream, mesh.envelope(mesh.known))
+
+    assert mesh.arrived is None
+
+
+@pytest.mark.parametrize("signer, reached", [("relay", 1), ("known", 0)])
+def test_a_satellite_can_not_broadcast_with_the_rights_of_its_relay(
+        mesh, signer, reached):
+    """The relay is an administrator and S0 is not."""
+    mesh.master.update_satellite(mesh.relay.upstream.identity.access_key,
+                                 is_admin=True)
+    mesh.master.hm_protocol.clients[mesh.relay.upstream.peer].invalidate_user()
+    witness = mesh.topology.add_satellite("S2", mesh.master, link=Link())
+    witness.connect(mesh.master, link=Link())
+    sender = mesh.relay.upstream if signer == "relay" else mesh.known
+    broadcast = HiveMessage(HiveMessageType.BROADCAST, payload=HiveMessage(
+        HiveMessageType.BUS, payload=Message("speak", {"utterance": "hello"})))
+
+    mesh.send(sender, mesh.envelope(sender, broadcast))
+
+    received = witness.recorder.received(HiveMessageType.BROADCAST.value,
+                                         direction="in")
+    assert len(received) == reached
