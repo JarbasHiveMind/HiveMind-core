@@ -104,7 +104,7 @@ flowchart TD
     D -- no, or permitted --> E[session id mapped for non-admin clients]
     E --> F{policy chain}
     F -- deny --> X4[hive.policy.denied]
-    F -- allow --> G[transformers, then the agent]
+    F -- allow --> G[transformers, then the binary plugin or the agent]
 ```
 
 1. **Session and frame.** A frame that the server cannot read before the Noise session exists, or a frame in clear text, closes the connection.
@@ -113,7 +113,7 @@ flowchart TD
 4. **Session mapping.** The server maps the session id of a non-admin client into a namespace of that connection, so one client cannot write to the session of another or to the `default` session. A HELLO session whose `session_id` is absent, empty or not a string keeps the session id of the connection, so only a HELLO that names `default` reaches it.
 5. **Policy chain.** `MessageTypeACLPolicy`, then `DefaultSessionPolicy`, then the configured policies. A deny gets a `hive.policy.denied` reply. [Policies and ACLs](policies.md) explains the chain.
 
-When the policy chain allows a message, the transformers run and the server sends the message to the agent. When the agent bus is not available, the client gets a `hive.policy.denied` reply with code `backend_unavailable`, and the message is lost.
+When the policy chain allows a message, the transformers run. The server then offers the message to the [binary plugin](plugins.md#binary-plugins). When the plugin does not take the message, the server sends it to the agent. When the agent bus is not available, the client gets a `hive.policy.denied` reply with code `backend_unavailable`, and the message is lost.
 
 ---
 [← Configuration](configuration.md) · [Home](index.md) · [Policies and ACLs →](policies.md)
