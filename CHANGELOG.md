@@ -1,5 +1,17 @@
 # Changelog
 
+## [5.4.20a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.20a1) (2026-12-24)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.19a1...5.4.20a1)
+
+**Closed issues:**
+
+- the presence extra installs a hivemind-ggwave that sends the pairing password to a web service [\#469](https://github.com/JarbasHiveMind/HiveMind-core/issues/469)
+
+**Merged pull requests:**
+
+- fix: require a hivemind-ggwave that keeps the pairing password local [\#470](https://github.com/JarbasHiveMind/HiveMind-core/pull/470) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [5.4.19a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.19a1) (2026-12-23)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.18a2...5.4.19a1)
