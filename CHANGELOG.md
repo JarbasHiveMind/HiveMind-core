@@ -1,5 +1,13 @@
 # Changelog
 
+## [5.4.21a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.21a1) (2026-12-24)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.20a1...5.4.21a1)
+
+**Merged pull requests:**
+
+- fix: give the agent the replacement message of a policy mutation [\#492](https://github.com/JarbasHiveMind/HiveMind-core/pull/492) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [5.4.20a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.20a1) (2026-12-24)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.19a1...5.4.20a1)
@@ -384,10 +392,6 @@
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.2a2...5.3.3a1)
 
-**Merged pull requests:**
-
-- fix: the node owns the Layer-1 routing keys, a peer writes neither [\#382](https://github.com/JarbasHiveMind/HiveMind-core/pull/382) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
-
 ## [5.3.2a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.2a2) (2026-09-28)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.2a1...5.3.2a2)
@@ -654,15 +658,15 @@
 
 ## [4.12.4a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.12.4a1) (2026-08-10)
 
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.12.3a1...4.12.4a1)
-
-## [4.12.3a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.12.3a1) (2026-08-10)
-
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.12.2a1...4.12.3a1)
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.12.2a1...4.12.4a1)
 
 ## [4.12.2a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.12.2a1) (2026-08-10)
 
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.12.1a1...4.12.2a1)
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.12.3a1...4.12.2a1)
+
+## [4.12.3a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.12.3a1) (2026-08-10)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.12.1a1...4.12.3a1)
 
 ## [4.12.1a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.12.1a1) (2026-08-10)
 
