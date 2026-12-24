@@ -2102,9 +2102,11 @@ class HiveMindListenerProtocol:
         if client.noise_transport is None:
             return  # an access key alone does not show that the client was here
         update_interval = self.last_seen_update_interval
+        mono_now = None
         if update_interval > 0:
+            mono_now = time.monotonic()
             last_update = self._last_seen_updates.get(client.key)
-            if last_update is not None and time.monotonic() - last_update < update_interval:
+            if last_update is not None and mono_now - last_update < update_interval:
                 return
         try:
             row_id = self._client_row_id(client)
@@ -2120,11 +2122,12 @@ class HiveMindListenerProtocol:
             # the caller can be a keepalive callback, where an exception
             # drops the connection
             LOG.error(f"can not update last seen of {client.peer}: {e}")
-        if update_interval > 0:
-            # also after a failure: a write to a locked database waits, on the
-            # thread that serves all clients. The clock is read again because
-            # that wait can be longer than the interval.
-            self._last_seen_updates[client.key] = time.monotonic()
+            if mono_now is not None:
+                # a write to a locked database waits, on the thread that serves
+                # all clients, and that wait can be longer than the interval
+                mono_now = time.monotonic()
+        if mono_now is not None:
+            self._last_seen_updates[client.key] = mono_now
 
     def handle_client_disconnected(self, client: HiveMindClientConnection):
         client.disconnected = True
