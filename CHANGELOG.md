@@ -1,5 +1,17 @@
 # Changelog
 
+## [5.4.22a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.22a1) (2026-12-24)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.21a1...5.4.22a1)
+
+**Closed issues:**
+
+- One audio request of a satellite is handled twice when OVOS and an audio plugin share the bus [\#513](https://github.com/JarbasHiveMind/HiveMind-core/issues/513)
+
+**Merged pull requests:**
+
+- fix: offer a client message to the binary plugin before the agent bus [\#514](https://github.com/JarbasHiveMind/HiveMind-core/pull/514) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [5.4.21a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.21a1) (2026-12-24)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.20a1...5.4.21a1)
@@ -383,10 +395,6 @@
 ## [5.3.4a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.4a1) (2026-10-20)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.3a1...5.3.4a1)
-
-**Merged pull requests:**
-
-- fix: apply first-run transport defaults to a server.json without network\_protocol [\#386](https://github.com/JarbasHiveMind/HiveMind-core/pull/386) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
 
 ## [5.3.3a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.3a1) (2026-09-28)
 
