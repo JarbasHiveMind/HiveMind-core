@@ -150,9 +150,9 @@ WRITES = {
 
 
 @pytest.fixture
-def server(db):
-    proto = HiveMindListenerProtocol(agent_protocol=MagicMock(), db=db,
-                                     identity=MagicMock(public_key="node"))
+def server(db, monkeypatch):
+    monkeypatch.setattr(HiveMindListenerProtocol, "_node_id", "node")
+    proto = HiveMindListenerProtocol(agent_protocol=MagicMock(), db=db)
     client = HiveMindClientConnection(
         key=KEY, send_msg=MagicMock(), disconnect=MagicMock(), hm_protocol=proto,
         noise_transport=MagicMock())
