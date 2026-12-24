@@ -5,6 +5,7 @@ between the read and the write of the first one.
 """
 import json
 from contextlib import contextmanager
+from dataclasses import dataclass
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -291,6 +292,7 @@ def test_edit_client_returns_the_row_as_saved(db):
     assert db.get_client_by_id(1).last_seen == 5.0
 
 
+@dataclass
 class OldPlugin(AbstractRemoteDB):
     """A plugin released before insert_item, replace_item_if_unchanged and
     touch_item, for example an installed Redis plugin that was not updated."""
