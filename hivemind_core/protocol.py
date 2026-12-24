@@ -2102,11 +2102,9 @@ class HiveMindListenerProtocol:
         if client.noise_transport is None:
             return  # an access key alone does not show that the client was here
         update_interval = self.last_seen_update_interval
-        mono_now = None
         if update_interval > 0:
-            mono_now = time.monotonic()
             last_update = self._last_seen_updates.get(client.key)
-            if last_update is not None and mono_now - last_update < update_interval:
+            if last_update is not None and time.monotonic() - last_update < update_interval:
                 return
         try:
             row_id = self._client_row_id(client)
@@ -2118,13 +2116,15 @@ class HiveMindListenerProtocol:
                 self._close_if_revoked(client, client.resolve_user(self.db, force=True))
                 return
             LOG.debug(f"updated last seen timestamp: {client.peer} - {last_seen}")
-        except Exception:
+        except Exception as e:
             # the caller can be a keepalive callback, where an exception
             # drops the connection
-            LOG.exception(f"can not update last seen of {client.peer}")
-            return
-        if mono_now is not None:
-            self._last_seen_updates[client.key] = mono_now
+            LOG.error(f"can not update last seen of {client.peer}: {e}")
+        if update_interval > 0:
+            # also after a failure: a write to a locked database waits, on the
+            # thread that serves all clients. The clock is read again because
+            # that wait can be longer than the interval.
+            self._last_seen_updates[client.key] = time.monotonic()
 
     def handle_client_disconnected(self, client: HiveMindClientConnection):
         client.disconnected = True
@@ -2703,12 +2703,18 @@ class HiveMindListenerProtocol:
         self.trusted_pubkeys[client.key] = pinned
         return pinned
 
-    def _pin_intercom_key(self, client: HiveMindClientConnection, pubkey: str) -> None:
+    def _pin_intercom_key(self, client: HiveMindClientConnection, pubkey: str) -> str:
         """Pin ``pubkey`` for this client identity in the database, then in
-        memory. A pin that did not reach the database is no pin at all, so a
-        failed write raises IntercomPinUnavailable and leaves memory alone."""
+        memory, and return the pin. A key that is stored already stays, so
+        the caller must compare. A pin that did not reach the database is no
+        pin at all, so a failed write raises IntercomPinUnavailable and
+        leaves memory alone."""
+        pinned = pubkey
+
         def pin(user: Client) -> None:
-            user.metadata["intercom_pubkey"] = pubkey
+            nonlocal pinned
+            pinned = user.metadata.get("intercom_pubkey") or pubkey
+            user.metadata["intercom_pubkey"] = pinned
 
         try:
             user = self._edit_row(client, pin)
@@ -2718,7 +2724,8 @@ class HiveMindListenerProtocol:
         if user is None:
             raise IntercomPinUnavailable(
                 f"no client row for {client.peer} to pin against")
-        self.trusted_pubkeys[client.key] = pubkey
+        self.trusted_pubkeys[client.key] = pinned
+        return pinned
 
     # ------------------------------------------------- protocol v3 (Noise)
     def _get_pinned_client_noise_key(self, client: HiveMindClientConnection) -> Optional[str]:
@@ -2754,15 +2761,23 @@ class HiveMindListenerProtocol:
         self.record_rejection(client, 1011, "internal_error")
         close_connection(client, 1011, "client database unavailable")
 
-    def _pin_client_noise_key(self, client: HiveMindClientConnection, pubkey: str) -> None:
-        """Persist a client's Noise static public key against its identity."""
+    def _pin_client_noise_key(self, client: HiveMindClientConnection,
+                              pubkey: str) -> Optional[str]:
+        """Pin a client's Noise static public key to its identity, and return
+        the pin. A key that is stored already stays, so the caller must
+        compare. Returns None when nothing could be stored."""
+        pinned = pubkey
+
         def pin(user: Client) -> None:
-            user.metadata["noise_pubkey"] = pubkey
+            nonlocal pinned
+            pinned = user.metadata.get("noise_pubkey") or pubkey
+            user.metadata["noise_pubkey"] = pinned
 
         try:
-            self._edit_row(client, pin)
+            return pinned if self._edit_row(client, pin) is not None else None
         except Exception:
             LOG.exception("failed to pin client noise key")
+            return None
 
     # RFC 6455 §5.5: a control frame payload is at most 125 bytes, and the
     # close code takes 2 of them; tornado raises ValueError above that, and
@@ -2974,6 +2989,8 @@ class HiveMindListenerProtocol:
         except NoisePinUnavailable as e:
             self._refuse_without_noise_pin(client, e)
             return
+        if not pinned and transport.remote_static_key:
+            pinned = self._pin_client_noise_key(client, transport.remote_static_key)
         if pinned and transport.remote_static_key != pinned:
             self.record_rejection(client, 1008, "noise_pin_mismatch")
             # name the client by its row id, never by its access key. A warm
@@ -2988,8 +3005,6 @@ class HiveMindListenerProtocol:
                 "let it pair again; otherwise another node is answering for it",
                 close_reason="client Noise static key contradicts the pinned key")
             return
-        if not pinned and transport.remote_static_key:
-            self._pin_client_noise_key(client, transport.remote_static_key)
 
         client.noise_transport = transport
         client.noise_handshake = None
@@ -3114,9 +3129,8 @@ class HiveMindListenerProtocol:
             try:
                 pinned = self._pinned_intercom_key(client)
                 if pinned is None:
-                    self._pin_intercom_key(client, client.pub_key)
+                    pinned = self._pin_intercom_key(client, client.pub_key)
                     LOG.debug(f"pinned public key for {client.peer}")
-                    pinned = client.pub_key
             except IntercomPinUnavailable as e:
                 # Fail closed: without the row we cannot know whether a pin
                 # exists, so this HELLO pins nothing and its INTERCOM frames
@@ -4425,9 +4439,13 @@ class HiveMindListenerProtocol:
                 # dropped rather than dispatched on a promise
                 if client.key not in self.trusted_pubkeys:
                     try:
-                        self._pin_intercom_key(client, pub)
+                        pinned = self._pin_intercom_key(client, pub)
                     except IntercomPinUnavailable as e:
                         LOG.error(f"INTERCOM from {client.peer} dropped: {e}")
+                        return True
+                    if pinned != pub:
+                        LOG.error(f"INTERCOM from {client.peer} dropped: its "
+                                  f"public key does not match the pinned key")
                         return True
 
                 private_key = load_RSA_key(self.identity.private_key)
