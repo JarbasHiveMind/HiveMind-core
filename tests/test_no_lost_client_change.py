@@ -266,7 +266,14 @@ def test_a_failed_last_seen_waits_for_the_interval(server, db):
     """The write can wait for a lock on the thread that serves all clients."""
     proto, client = server
     proto.last_seen_update_interval = 60.0
-    with patch.object(db.db, "touch_item", side_effect=OSError("locked")) as write, \
+    clock = [100.0]
+
+    def locked(*args):
+        clock[0] += 90  # the wait is longer than the interval
+        raise OSError("locked")
+
+    with patch.object(db.db, "touch_item", side_effect=locked) as write, \
+            patch("hivemind_core.protocol.time.monotonic", lambda: clock[0]), \
             patch("hivemind_core.protocol.LOG") as log:
         for _ in range(5):
             proto.update_last_seen(client)
@@ -275,8 +282,8 @@ def test_a_failed_last_seen_waits_for_the_interval(server, db):
     log.exception.assert_not_called()
     client.disconnect.assert_not_called()
 
-    proto._last_seen_updates[KEY] -= 61
-    proto.update_last_seen(client)
+    with patch("hivemind_core.protocol.time.monotonic", lambda: clock[0] + 61):
+        proto.update_last_seen(client)
     assert db.get_client_by_id(1).last_seen > 0
 
 
