@@ -4658,8 +4658,6 @@ class HiveMindListenerProtocol:
             if message is None:
                 return
 
-        # send client message to internal mycroft bus
-        LOG.info(f"Forwarding message '{message.msg_type}' to agent bus from client: {client.peer}")
         message.context["peer"] = message.context["source"] = client.peer
         # ``destination`` is stamped HERE and not before the chain, for the same
         # reason ``source`` is: a transformer replaces context wholesale, so a
@@ -4695,6 +4693,14 @@ class HiveMindListenerProtocol:
         session["session_id"] = self._layer1_session_id(client, is_admin, declared_id)
         message.context["session"] = session
 
+        # before get_bus: the plugin can answer while the agent bus is down
+        if self._binary_plugin_takes(message, client):
+            LOG.info(f"The binary plugin takes message '{message.msg_type}' "
+                     f"from client: {client.peer}")
+            self.policy_chain.observe(message, client)
+            return
+
+        LOG.info(f"Forwarding message '{message.msg_type}' to agent bus from client: {client.peer}")
         try:
             bus = self.get_bus(client)
         except ConnectionError as e:
@@ -4710,6 +4716,23 @@ class HiveMindListenerProtocol:
 
         if self.agent_bus_callback:
             self.agent_bus_callback(message)
+
+    def _binary_plugin_takes(self, message: Message,
+                             client: HiveMindClientConnection) -> bool:
+        """Offer an admitted message to the binary plugin, so that a plugin
+        and a service on the agent bus do not both handle it.
+
+        The plugin gets a copy: the bus and ``observe`` need the source, the
+        session and the text as the node set them. Only ``True`` takes the
+        message, because the coroutine of an ``async`` method is true too.
+        """
+        try:
+            return self.binary_data_protocol.handle_agent_message(
+                copy.deepcopy(message), client) is True
+        except Exception:
+            LOG.exception(f"the binary plugin failed on '{message.msg_type}' "
+                          f"from {client.peer}; sending it to the agent bus")
+            return False
 
     def _apply_utterance_transformers(self, message: Message,
                                       client: HiveMindClientConnection

@@ -87,6 +87,8 @@ A binary plugin handles binary payloads from clients, for example audio. With `"
 }
 ```
 
+A client can also ask for audio work with an ordinary message, for example `speak:synth`. The server offers each message that the policies admit to the binary plugin first. When the plugin takes the message, the plugin answers the client, and the message does not reach the agent bus. So a plugin and an OVOS service on the same bus do not both answer. When the plugin leaves the message or fails, the message goes to the agent bus.
+
 Binary payloads also pass the policy chain. A client with an empty `allowed_types` list cannot send them.
 
 ### Database plugins
