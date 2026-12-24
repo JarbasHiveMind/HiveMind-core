@@ -4721,9 +4721,15 @@ class HiveMindListenerProtocol:
     def _binary_plugin_takes(self, message: Message,
                              client: HiveMindClientConnection) -> bool:
         """Offer an admitted message to the binary plugin, so that a plugin
-        and a service on the agent bus do not both handle it."""
+        and a service on the agent bus do not both handle it.
+
+        The plugin gets a copy: the bus and ``observe`` need the source, the
+        session and the text as the node set them. Only ``True`` takes the
+        message, because the coroutine of an ``async`` method is true too.
+        """
         try:
-            return self.binary_data_protocol.handle_agent_message(message, client)
+            return self.binary_data_protocol.handle_agent_message(
+                copy.deepcopy(message), client) is True
         except Exception:
             LOG.exception(f"the binary plugin failed on '{message.msg_type}' "
                           f"from {client.peer}; sending it to the agent bus")

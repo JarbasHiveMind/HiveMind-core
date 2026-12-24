@@ -122,6 +122,49 @@ def test_the_bus_answers_when_the_plugin_does_not(master, satellite, plugin):
     assert _observed(master) == [REQUEST]
 
 
+@pytest.mark.parametrize("result", [False, True, RuntimeError("the plugin failed")],
+                         ids=["leaves", "takes", "error"])
+def test_what_the_plugin_changes_stays_in_the_plugin(master, satellite, result):
+    connection = master.hm_protocol.clients[satellite.peer]
+    changed = []
+
+    class ChangingPlugin(BinaryDataHandlerProtocol):
+        def handle_agent_message(self, message, client):
+            message.data["utterance"] = "other text"
+            message.context["source"] = message.context["peer"] = "victim::x"
+            message.context["session"]["session_id"] = "default"
+            changed.append(message)
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+    _use(master, ChangingPlugin())
+
+    satellite.send(Message(REQUEST, {"utterance": "hi"}))
+
+    assert len(changed) == 1
+    observed, = [c.args[0] for c in master.hm_protocol.policy_chain.observe.call_args_list]
+    emitted = _on_the_bus(master)
+    assert len(emitted) == (0 if result is True else 1)
+    for message in [observed, *emitted]:
+        assert message.data == {"utterance": "hi"}
+        assert message.context["source"] == message.context["peer"] == satellite.peer
+        assert message.context["session"]["session_id"] == connection.layer1_session_id
+
+
+@pytest.mark.filterwarnings("ignore:coroutine .* was never awaited")
+def test_an_async_method_does_not_take_the_message(master, satellite):
+    class AsyncPlugin(BinaryDataHandlerProtocol):
+        async def handle_agent_message(self, message, client):
+            return True
+
+    _use(master, AsyncPlugin())
+
+    satellite.send(Message(REQUEST, {"utterance": "hi"}))
+
+    assert _answers(satellite) == ["bus service"]
+
+
 def test_a_denied_message_is_never_offered(master, satellite):
     plugin = _use(master, Plugin())
 
