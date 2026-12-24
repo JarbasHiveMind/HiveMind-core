@@ -1,0 +1,91 @@
+"""An INTERCOM for the server that arrives through a relay.
+
+M0 -> R0 (relay) -> S0 and S1. M0 paired with S0 earlier, so it holds the key
+of S0. It has never seen S1. The origin of an INTERCOM is the owner of the key
+that signed it, not the connection that delivered it (HIVEMIND-CRYPTO-1 §4).
+"""
+import pytest
+
+pytest.importorskip("hivescope")
+
+from hivemind_bus_client.encryption import hybrid_encrypt  # noqa: E402
+from hivemind_bus_client.message import HiveMessage, HiveMessageType  # noqa: E402
+from hivescope import Link, TopologyBuilder  # noqa: E402
+from ovos_bus_client.message import Message  # noqa: E402
+from ovos_bus_client.session import Session  # noqa: E402
+from poorman_handshake.asymmetric.utils import load_RSA_key  # noqa: E402
+
+UTTERANCE = "recognizer_loop:utterance"
+
+
+class Mesh:
+    def __init__(self):
+        self.topology = TopologyBuilder()
+        self.master = self.topology.add_master("M0")
+        self.relay = self.topology.add_relay(
+            "R0", upstream=self.master, link=Link(), allowed_types=[UTTERANCE])
+        listener = self.relay.listener
+        self.known = self.topology.add_satellite("S0", listener, link=Link())
+        self.unknown = self.topology.add_satellite("S1", listener, link=Link())
+
+    def start(self):
+        # S0 pairs with M0, then moves behind the relay
+        self.known.connect(self.master, link=Link(host="ws://m0"),
+                           allowed_types=[UTTERANCE])
+        self.known.disconnect()
+        self.topology.start_all()
+        return self
+
+    def envelope(self, signer, inner=None):
+        """What ``emit_intercom`` of ``signer`` builds for M0."""
+        inner = inner or HiveMessage(HiveMessageType.BUS, payload=Message(
+            UTTERANCE, {"utterances": ["hello"]},
+            {"session": Session("abc", lang="pt-PT").serialize()}))
+        payload = hybrid_encrypt(
+            self.master.identity.public_key, inner.serialize(),
+            sign_key=load_RSA_key(signer.identity.private_key))
+        return HiveMessage(HiveMessageType.INTERCOM, payload=payload,
+                           target_pubkey=self.master.identity.public_key)
+
+    def send(self, sender, intercom, wrapper=HiveMessageType.PROPAGATE):
+        sender.send(HiveMessage(wrapper, payload=intercom))
+        # the relay did hand the frame to the server
+        self.master.recorder.assert_received(wrapper.value, direction="in")
+
+    @property
+    def arrived(self):
+        return self.master.agent_protocol.last_injected(UTTERANCE)
+
+
+@pytest.fixture
+def mesh():
+    mesh = Mesh()
+    try:
+        yield mesh.start()
+    finally:
+        mesh.topology.stop_all()
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="HiveMind-core#498")
+@pytest.mark.parametrize("wrapper", [HiveMessageType.PROPAGATE,
+                                     HiveMessageType.ESCALATE])
+def test_the_intercom_of_a_known_satellite_arrives_through_a_relay(mesh, wrapper):
+    mesh.send(mesh.known, mesh.envelope(mesh.known), wrapper)
+
+    assert mesh.arrived is not None
+    assert mesh.arrived.data["utterances"] == ["hello"]
+    assert mesh.arrived.context["session"]["lang"] == "pt-PT"
+    # the connection that delivered it, as for any message from below a relay
+    assert mesh.arrived.context["source"] == mesh.relay.upstream.peer
+
+
+def test_the_intercom_of_the_relay_itself_arrives(mesh):
+    mesh.send(mesh.relay.upstream, mesh.envelope(mesh.relay.upstream))
+
+    assert mesh.arrived.context["source"] == mesh.relay.upstream.peer
+
+
+def test_the_intercom_of_an_unknown_satellite_is_refused(mesh):
+    mesh.send(mesh.unknown, mesh.envelope(mesh.unknown))
+
+    assert mesh.arrived is None
