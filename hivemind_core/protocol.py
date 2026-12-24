@@ -2053,7 +2053,13 @@ class HiveMindListenerProtocol:
         row_id = self._client_row_id(client)
         if row_id is None:
             return None
-        user = self.db.edit_client(row_id, change, client.key)
+
+        def change_row(user: Client) -> None:
+            if not isinstance(user.metadata, dict):
+                user.metadata = {}  # a plugin can give a row without it
+            change(user)
+
+        user = self.db.edit_client(row_id, change_row, client.key)
         client.invalidate_user()
         return user
 
