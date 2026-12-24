@@ -12,6 +12,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
+from hivemind_plugin_manager.protocols import NetworkProtocol
 from hivemind_core import protocol as protocol_module
 
 from tests.test_noise_psk_off_loop import (PASSWORD, PSK, _Row, _make_protocol,
@@ -148,7 +149,7 @@ class TestServiceCallsShutdown(unittest.TestCase):
              mock.patch("hivemind_core.service.get_server_config",
                         lambda: {"network_protocol": {"websocket": {}}}), \
              mock.patch("hivemind_core.service.NetworkProtocolFactory.get_class",
-                        lambda name: type("Listener", (), {
+                        lambda name: type("Listener", (NetworkProtocol,), {
                             "__init__": lambda self, **kw: None,
                             "run": lambda self: None})), \
              mock.patch("hivemind_core.service.create_daemon",

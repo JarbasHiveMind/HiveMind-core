@@ -21,6 +21,7 @@ Two fixes are covered:
 import json
 from unittest import mock
 
+from hivemind_plugin_manager.protocols import NetworkProtocol
 from hivemind_core.service import HiveMindService
 
 # --- startup: loading the configured transports ----------------------------
@@ -64,7 +65,7 @@ def _not_installed(name):
 def test_a_transport_that_is_not_installed_is_named_without_a_traceback(monkeypatch):
     built = []
 
-    class WebSocket:
+    class WebSocket(NetworkProtocol):
         def __init__(self, **kwargs):
             built.append("ws")
 
@@ -91,7 +92,7 @@ def test_an_unknown_missing_transport_is_still_named(monkeypatch):
     def get_class(name):
         if name == "my-custom-transport":
             _not_installed(name)
-        return type("WebSocket", (), {"__init__": lambda self, **kw: None, "run": lambda self: None})
+        return type("WebSocket", (NetworkProtocol,), {"__init__": lambda self, **kw: None, "run": lambda self: None})
 
     log = _run(monkeypatch, {"hivemind-websocket-plugin": {}, "my-custom-transport": {}}, get_class)
 
@@ -105,7 +106,7 @@ def test_a_transport_that_fails_to_start_still_logs_its_traceback(monkeypatch):
         def __init__(self, **kwargs):
             raise RuntimeError("port already in use")
 
-    class WebSocket:
+    class WebSocket(NetworkProtocol):
         def __init__(self, **kwargs):
             pass
 
