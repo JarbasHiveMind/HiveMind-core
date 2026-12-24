@@ -94,7 +94,12 @@ class ClientDatabase:
                 merged.update(meta)
                 user.metadata = merged
 
+        # protocol.py imports this module
+        from hivemind_core.protocol import REVOKED_API_KEY
         try:
+            if key == REVOKED_API_KEY:
+                raise ValueError(f"'{key}' is not an access key, "
+                                 f"it marks a revoked client")
             user = self.get_client_by_api_key(key)
             if user:
                 return self.edit_client(user.client_id, update, key) is not None
