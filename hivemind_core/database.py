@@ -135,6 +135,7 @@ class ClientDatabase:
                 return None
             new = copy.deepcopy(old)
             change(new)
+            new.last_seen = old.last_seen
             if new.same_row(old) or self.db.replace_item_if_unchanged(old, new):
                 return new
         raise RuntimeError(f"client {client_id} was changed by another process "
