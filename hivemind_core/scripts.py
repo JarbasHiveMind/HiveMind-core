@@ -5,7 +5,7 @@ import ipaddress
 import os
 import socket
 from dataclasses import fields
-from typing import Optional
+from typing import Callable, Optional
 
 import click
 import json
@@ -108,6 +108,27 @@ def save(db: ClientDatabase, written: bool) -> None:
         raise click.ClickException(
             "the database did not save the change. Check that this user can "
             "write to the database and that the disk is not full.")
+
+
+def edit(db: ClientDatabase, client: Client,
+         change: Callable[[Client], None]) -> Client:
+    """Save ``change`` of ``client``, and return the client as saved. End the
+    command with an error when it was not saved.
+
+    ``change`` can run more than once, see ``ClientDatabase.edit_client``.
+    """
+    try:
+        saved = db.edit_client(client.client_id, change, client.api_key)
+    except Exception as e:
+        raise click.ClickException(
+            f"the database did not save the change: {e}. Check that this user "
+            f"can write to the database and that the disk is not full.") from e
+    if saved is None:
+        raise click.ClickException(
+            f"client {client.client_id} no longer has its access key in the "
+            f"database. Another process revoked or changed it, or the read "
+            f"failed. Nothing was changed.")
+    return saved
 
 
 @click.group(help="HiveMind-core admin CLI.")
@@ -331,8 +352,7 @@ def rename_client(node_id, name):
             print("Invalid Node ID!")
             return
         old_name = client.name
-        client.name = name
-        save(db, db.update_item(client))
+        edit(db, client, lambda c: setattr(c, "name", name))
         print(f"Renamed '{old_name}' to '{name}'")
 
 
@@ -363,13 +383,10 @@ def reset_noise_pin(node_id):
         if client is None:
             print("Invalid Node ID!")
             return
-        metadata = client.metadata or {}
-        if not metadata.get("noise_pubkey"):
+        if not (client.metadata or {}).get("noise_pubkey"):
             print(f"{client.name} has no pinned Noise key — nothing to reset")
             return
-        metadata.pop("noise_pubkey")
-        client.metadata = metadata
-        save(db, db.update_item(client))
+        edit(db, client, lambda c: c.metadata.pop("noise_pubkey", None))
         print(f"Forgot the pinned Noise key for {client.name}. "
               "Its next connection will pin the key it presents.")
 
@@ -385,8 +402,7 @@ def make_admin(node_id):
         if client.is_admin:
             print(f"{client.name} is already an administrator!")
             return
-        client.is_admin = True
-        save(db, db.update_item(client))
+        edit(db, client, lambda c: setattr(c, "is_admin", True))
         print(f"Gave administrator powers to {client.name}")
 
 
@@ -401,8 +417,7 @@ def revoke_admin(node_id):
         if not client.is_admin:
             print(f"{client.name} is not an administrator")
             return
-        client.is_admin = False
-        save(db, db.update_item(client))
+        edit(db, client, lambda c: setattr(c, "is_admin", False))
         print(f"Revoked administrator powers for {client.name}")
 
 
@@ -516,9 +531,11 @@ def allow_msg(args):
         # each type once: a repeat in one call would store two copies, and
         # one blacklist-msg would then leave the type granted
         new = [t for t in dict.fromkeys(types) if t not in client.allowed_types]
-        for t in new:
-            client.allowed_types.append(t)
-        save(db, db.update_item(client))
+
+        def grant(c: Client) -> None:
+            c.allowed_types += [t for t in new if t not in c.allowed_types]
+
+        edit(db, client, grant)
         name = client.name
         for t in new:
             print(f"Allowed '{t}' for {name}")
@@ -541,8 +558,8 @@ def blacklist_msg(msg_type, node_id):
             return
         # remove every copy: a row written before repeats were refused can
         # hold the type twice (HIVEMIND-POLICY-1 §4, a revocation takes effect)
-        client.allowed_types = [t for t in client.allowed_types if t != msg_type]
-        save(db, db.update_item(client))
+        edit(db, client, lambda c: setattr(
+            c, "allowed_types", [t for t in c.allowed_types if t != msg_type]))
         print(f"Blacklisted '{msg_type}' for {client.name}")
 
 
@@ -565,15 +582,13 @@ def toggle_capability(label: str, node_id, allow: bool) -> None:
             if getattr(client, attr):
                 print(f"Client {client.name} already allowed to send '{label}' messages")
                 exit()
-            setattr(client, attr, True)
-            save(db, db.update_item(client))
+            edit(db, client, lambda c: setattr(c, attr, True))
             print(f"Allowed '{label}' messages for {client.name}")
         else:
             if not getattr(client, attr):
                 print(f"Client '{client.name}' '{label}' messages already blacklisted")
                 return
-            setattr(client, attr, False)
-            save(db, db.update_item(client))
+            edit(db, client, lambda c: setattr(c, attr, False))
             print(f"Blacklisted '{label}' messages for {client.name}")
 
 
@@ -593,8 +608,7 @@ def allow_broadcast(node_id):
         if client.can_broadcast:
             print(f"Client {client.name} already allowed to send 'BROADCAST' messages")
             exit()
-        client.can_broadcast = True
-        save(db, db.update_item(client))
+        edit(db, client, lambda c: setattr(c, "can_broadcast", True))
         print(f"Allowed 'BROADCAST' messages for {client.name}")
         if not client.is_admin:
             print(f"NOTE: {client.name} is not an admin, so it still can not broadcast")
@@ -609,8 +623,7 @@ def blacklist_broadcast(node_id):
             print("Invalid Node ID!")
             return
         if client.can_broadcast:
-            client.can_broadcast = False
-            save(db, db.update_item(client))
+            edit(db, client, lambda c: setattr(c, "can_broadcast", False))
             print(f"Blacklisted 'BROADCAST' messages for {client.name}")
             return
         print(f"Client '{client.name}' 'BROADCAST' messages already blacklisted")
@@ -656,23 +669,21 @@ def _toggle_metadata_blacklist(metadata_key: str, value: str,
         if client is None:
             print("Invalid Node ID!")
             return
-        bl = list(client.metadata.get(metadata_key) or [])
-        if add:
-            if value in bl:
-                print(f"Client {client.name} already has '{value}' "
-                      f"in {metadata_key}")
-                return
-            bl.append(value)
-        else:
-            if value not in bl:
-                print(f"'{value}' is not in {metadata_key} for "
-                      f"client {client.name}")
-                return
-            bl.remove(value)
-        new_meta = dict(client.metadata)
-        new_meta[metadata_key] = bl
-        client.metadata = new_meta
-        save(db, db.update_item(client))
+        present = value in (client.metadata.get(metadata_key) or [])
+        if add and present:
+            print(f"Client {client.name} already has '{value}' "
+                  f"in {metadata_key}")
+            return
+        if not add and not present:
+            print(f"'{value}' is not in {metadata_key} for "
+                  f"client {client.name}")
+            return
+
+        def change(c: Client) -> None:
+            others = [v for v in c.metadata.get(metadata_key) or [] if v != value]
+            c.metadata[metadata_key] = others + [value] if add else others
+
+        edit(db, client, change)
         verb = "Blacklisted" if add else "Unblacklisted"
         print(f"{verb} '{value}' for {client.name}")
 
@@ -744,12 +755,12 @@ def set_metadata(node_id, metadata, key, value, unset):
         if client is None:
             print("Invalid Node ID!")
             return
-        new_meta = dict(client.metadata)
-        new_meta.update(updates)
-        if unset is not None:
-            new_meta.pop(unset, None)
-        client.metadata = new_meta
-        save(db, db.update_item(client))
+
+        def change(c: Client) -> None:
+            c.metadata.update(updates)
+            c.metadata.pop(unset, None)
+
+        client = edit(db, client, change)
         print(f"Updated metadata for {client.name}:",
               json.dumps(client.metadata, sort_keys=True, ensure_ascii=False))
 

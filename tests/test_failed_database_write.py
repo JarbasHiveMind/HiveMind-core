@@ -133,6 +133,56 @@ def _success_line(store, command, before):
                 if line and not line.startswith("Database backend"))
 
 
+def _other_process(store, change):
+    """A command opens this store. Another process changes the client each
+    time that the command is about to write it."""
+    open_store = store.open
+
+    def open_for_the_command():
+        db = open_store()
+        write = db.db.replace_item_if_unchanged
+
+        def change_then_write(old, new):
+            change(open_store(), old)
+            return write(old, new)
+
+        db.db.replace_item_if_unchanged = change_then_write
+        return db
+
+    return open_for_the_command
+
+
+#: delete-client writes without a condition, and add-client makes a new row
+EDITS = sorted(set(COMMANDS) - {"add-client", "delete-client"})
+
+
+@pytest.mark.parametrize("command", EDITS)
+def test_a_command_keeps_the_change_of_the_server(store, command, monkeypatch):
+    before = {row["client_id"]: row for row in store.rows()}
+    monkeypatch.setattr(scripts, "ClientDatabase", _other_process(
+        store, lambda db, row: db.edit_client(
+            row.client_id, lambda c: c.metadata.update(pin="new"))))
+
+    result = _run(command)
+
+    assert result.exit_code == 0, result.output
+    changed, = [row for row in store.rows() if row != before[row["client_id"]]]
+    assert changed["metadata"].pop("pin") == "new"
+    assert changed != before[changed["client_id"]], "the command changed nothing"
+
+
+@pytest.mark.parametrize("command", EDITS)
+def test_a_command_does_not_undo_a_revoke(store, command, monkeypatch):
+    monkeypatch.setattr(scripts, "ClientDatabase", _other_process(
+        store, lambda db, row: db.delete_client(row.api_key) and db.commit()))
+
+    result = _run(command)
+
+    assert result.exit_code == 1, result.output
+    assert "no longer has its access key" in result.output
+    assert "revoked" in [row["api_key"] for row in store.rows()]
+
+
 @pytest.mark.parametrize("answer", [
     {"return_value": False}, {"side_effect": OSError("disk full")}],
     ids=["refused", "raised"])

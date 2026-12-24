@@ -24,9 +24,10 @@ class _DB:
     def __exit__(self, *_a):
         return False
 
-    def update_item(self, client):
-        self.updated.append(client)
-        return True
+    def edit_client(self, client_id, change, api_key=None):
+        change(self.client)
+        self.updated.append(self.client)
+        return self.client
 
     def commit(self):
         return True

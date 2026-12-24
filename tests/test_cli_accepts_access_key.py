@@ -50,9 +50,10 @@ class _DB:
     def __iter__(self):
         return iter([self.client] if self.client else [])
 
-    def update_item(self, client):
-        self.updated.append(client)
-        return True
+    def edit_client(self, client_id, change, api_key=None):
+        change(self.client)
+        self.updated.append(self.client)
+        return self.client
 
     def commit(self):
         return True
