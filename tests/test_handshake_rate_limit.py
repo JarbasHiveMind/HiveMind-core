@@ -40,8 +40,9 @@ class _Db:
         self.row.api_key = key
         return self.row
 
-    def update_item(self, user):
-        pass
+    def edit_client(self, client_id, change, api_key=None):
+        change(self.row)
+        return self.row
 
 
 class _Clock:

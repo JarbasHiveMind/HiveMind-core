@@ -22,9 +22,10 @@ class FakeClientDatabase:
             return self.user
         return None
 
-    def update_item(self, user):
+    def touch_client(self, client_id, api_key, last_seen):
         self.updates += 1
-        self.user = user
+        self.user.last_seen = last_seen
+        return api_key == self.user.api_key
 
 
 def _protocol(db):
@@ -59,7 +60,7 @@ def _client(peer="peer", key="access-key"):
 
 
 def test_last_seen_updates_are_debounced_per_client_key():
-    user = SimpleNamespace(last_seen=0, api_key="access-key")
+    user = SimpleNamespace(client_id=1, last_seen=0, api_key="access-key")
     db = FakeClientDatabase(user)
     proto = _protocol(db)
     proto.last_seen_update_interval = 30
@@ -78,7 +79,7 @@ def test_last_seen_updates_are_debounced_per_client_key():
 
 
 def test_zero_last_seen_interval_preserves_per_message_updates():
-    user = SimpleNamespace(last_seen=0, api_key="access-key")
+    user = SimpleNamespace(client_id=1, last_seen=0, api_key="access-key")
     db = FakeClientDatabase(user)
     proto = _protocol(db)
     proto.last_seen_update_interval = 0
@@ -97,7 +98,7 @@ def test_zero_last_seen_interval_preserves_per_message_updates():
 
 
 def test_default_config_throttles_last_seen_writes():
-    user = SimpleNamespace(last_seen=0, api_key="access-key")
+    user = SimpleNamespace(client_id=1, last_seen=0, api_key="access-key")
     db = FakeClientDatabase(user)
     proto = _protocol(db)
 
@@ -113,7 +114,7 @@ def test_default_config_throttles_last_seen_writes():
 
 
 def test_disconnect_keeps_debounce_cache_for_shared_key_sibling():
-    proto = _protocol(FakeClientDatabase(SimpleNamespace(last_seen=0, api_key="access-key")))
+    proto = _protocol(FakeClientDatabase(SimpleNamespace(client_id=1, last_seen=0, api_key="access-key")))
     disconnected = _client(peer="peer-1")
     sibling = _client(peer="peer-2")
     proto.clients = {
@@ -131,7 +132,7 @@ def test_disconnect_keeps_debounce_cache_for_shared_key_sibling():
 
 
 def test_disconnect_clears_debounce_cache_after_last_key_peer_leaves():
-    proto = _protocol(FakeClientDatabase(SimpleNamespace(last_seen=0, api_key="access-key")))
+    proto = _protocol(FakeClientDatabase(SimpleNamespace(client_id=1, last_seen=0, api_key="access-key")))
     disconnected = _client(peer="peer-1")
     other_key = _client(peer="peer-2", key="other-key")
     proto.clients = {

@@ -46,15 +46,14 @@ dependencies = [
     "hivemind_bus_client>=1.3.2a2,<2.0.0",
     "ovos_utils>=0.0.33,<1.0.0",
     "pybase64",
-    # 0.12.0a1 added BinaryDataHandlerProtocol.handle_agent_message, which core calls
-    "hivemind-plugin-manager>=0.12.0a1,<1.0.0",
+    # 0.13.0a1 adds insert_item, replace_item_if_unchanged and touch_item
+    "hivemind-plugin-manager>=0.13.0a1,<1.0.0",
     "ovos-bus-client>=2.8.3a1",
     # 1.0.4a1 makes store() atomic; before it a failed save truncates server.json
     "json-database>=1.0.4a1",
-    # these raise when a read fails; earlier ones report "no such client",
-    # and a transport then refuses a valid access key
-    "hivemind-sqlite-database>=0.4.4a1",
-    "hivemind-json-db-plugin>=0.0.8a1",
+    # these keep both changes when a command and the server write one client
+    "hivemind-sqlite-database>=0.5.0a1",
+    "hivemind-json-db-plugin>=0.1.0a1",
     # 1.0.0a1 drops the legacy crypto_key/handshake_enabled/require_crypto reads
     # (v3-Noise-only companion); the pre-1.0 line reads fields this core removed.
     # 1.0.1a1 guards against a None frame during inbound multi-frame Noise
@@ -71,14 +70,14 @@ presence = ["hivemind-presence", "hivemind-ggwave>=0.0.6a1"]
 test = [
     "pytest",
     "pytest-cov",
-    # >=0.8.6a1: InProcessHiveShim.key, read by hivemind-bus-client's handshake
-    "hivescope>=0.8.6a1",
+    # 0.10.0a1 adds edit_client and touch_client to its in-memory database
+    "hivescope>=0.10.0a1",
     # client-side Noise (hivemind_bus_client>=1.0.0a1) comes from the runtime
     # dependency above — no git ref, so the wheel stays PyPI-publishable.
 ]
 integration = [
-    # >=0.8.6a1: InProcessHiveShim.key, read by hivemind-bus-client's handshake
-    "hivescope>=0.8.6a1",
+    # 0.10.0a1 adds edit_client and touch_client to its in-memory database
+    "hivescope>=0.10.0a1",
     "ovoscope>=1.8.5a1",
     "ovos-core>=2.1.6a1",
     "ovos-skill-hello-world",
