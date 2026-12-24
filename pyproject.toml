@@ -67,7 +67,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-presence = ["hivemind-presence", "hivemind-ggwave"]
+presence = ["hivemind-presence", "hivemind-ggwave>=0.0.6a1"]
 test = [
     "pytest",
     "pytest-cov",
