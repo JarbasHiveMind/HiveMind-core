@@ -220,6 +220,66 @@ def test_the_server_keeps_a_change_of_a_command(write, server, db, open_db):
     assert row.last_seen > 0 if write == "last seen" else row.metadata
 
 
+def _finish_handshake(proto, client, key):
+    client.noise_transport = None
+    client.noise_handshake = MagicMock()
+    with patch("hivemind_core.protocol.NoiseTransport",
+               return_value=MagicMock(remote_static_key=key)):
+        proto._finish_noise_handshake(client)
+
+
+@pytest.mark.parametrize("key, accepted", [("stored", True), ("other", False)])
+def test_the_first_stored_noise_key_stays(key, accepted, server, db, open_db):
+    proto, client = server
+
+    def store():
+        open_db().edit_client(1, lambda c: c.metadata.update(noise_pubkey="stored"))
+
+    with _before_each_write(db, store):
+        _finish_handshake(proto, client, key)
+
+    row, = _rows(open_db)
+    assert row.metadata["noise_pubkey"] == "stored"
+    assert (client.noise_transport is not None) is accepted
+    if accepted:
+        client.disconnect.assert_not_called()
+    else:
+        client.disconnect.assert_called_once_with(
+            1008, "client Noise static key contradicts the pinned key")
+
+
+def test_the_first_stored_intercom_key_stays(server, db, open_db):
+    proto, client = server
+
+    def store():
+        open_db().edit_client(1, lambda c: c.metadata.update(intercom_pubkey="stored"))
+
+    with _before_each_write(db, store):
+        pinned = proto._pin_intercom_key(client, "other")
+
+    row, = _rows(open_db)
+    assert row.metadata["intercom_pubkey"] == "stored"
+    assert pinned == proto._pinned_intercom_key(client) == "stored"
+
+
+def test_a_failed_last_seen_waits_for_the_interval(server, db):
+    """The write can wait for a lock on the thread that serves all clients."""
+    proto, client = server
+    proto.last_seen_update_interval = 60.0
+    with patch.object(db.db, "touch_item", side_effect=OSError("locked")) as write, \
+            patch("hivemind_core.protocol.LOG") as log:
+        for _ in range(5):
+            proto.update_last_seen(client)
+    assert write.call_count == 1
+    log.error.assert_called_once()
+    log.exception.assert_not_called()
+    client.disconnect.assert_not_called()
+
+    proto._last_seen_updates[KEY] -= 61
+    proto.update_last_seen(client)
+    assert db.get_client_by_id(1).last_seen > 0
+
+
 @pytest.mark.parametrize("hidden", ["the write", "the write and the read"])
 def test_a_read_that_the_plugin_hides_is_not_a_revoke(hidden, server, db):
     """touch_item answers False, and the lookup None, when an old plugin
