@@ -7,8 +7,10 @@ from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
 import pytest
+from click.testing import CliRunner
 from hivemind_plugin_manager.database import Client
 
+from hivemind_core import scripts
 from hivemind_core.database import EDIT_ATTEMPTS, ClientDatabase
 from hivemind_core.protocol import (HiveMindClientConnection,
                                     HiveMindListenerProtocol,
@@ -136,6 +138,25 @@ def test_the_second_add_with_one_key_fails(open_db):
         assert db.add_client("mine", KEY) is False
 
     assert [c.name for c in _rows(open_db)] == ["other"]
+
+
+def test_add_client_refuses_the_mark_of_a_revoked_client(open_db, monkeypatch):
+    monkeypatch.setattr(scripts, "ClientDatabase", open_db)
+    result = CliRunner().invoke(scripts.hmcore_cmds,
+                                ["add-client", "--access-key", "revoked"])
+    assert result.exit_code == 1
+    assert result.output == ("Error: 'revoked' is not an access key, "
+                             "it marks a revoked client.\n")
+    assert open_db().add_client("a", "revoked") is False
+    assert _rows(open_db) == []
+
+    with open_db() as db:
+        db.add_client("b", KEY)
+        db.delete_client(KEY)
+        db.commit()
+        before = _rows(open_db)
+        assert db.add_client("a", "revoked", admin=True) is False
+    assert _rows(open_db) == before
 
 
 # --- the writes of the server

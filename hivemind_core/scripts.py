@@ -264,6 +264,9 @@ def add_client(name, access_key, password, admin, metadata, allow_weak_password,
         raise click.BadParameter("a message type cannot be empty", param_hint="--allow")
     if any(t != "".join(t.split()) for t in allow_types):
         raise click.BadParameter("a message type cannot contain white space", param_hint="--allow")
+    if access_key == REVOKED_API_KEY:
+        raise click.ClickException(
+            f"'{REVOKED_API_KEY}' is not an access key, it marks a revoked client.")
     # Ban low-entropy, guessable passwords at ingestion time. Only a
     # user-supplied password is checked — an auto-generated one is always
     # high-entropy. The runtime handshake re-checks as a backstop (see
