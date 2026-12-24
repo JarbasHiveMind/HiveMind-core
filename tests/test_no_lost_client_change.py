@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from click.testing import CliRunner
-from hivemind_plugin_manager.database import Client
+from hivemind_plugin_manager.database import AbstractRemoteDB, Client
 
 from hivemind_core import scripts
 from hivemind_core.database import EDIT_ATTEMPTS, ClientDatabase
@@ -277,3 +277,57 @@ def test_add_client_does_not_blame_the_key_for_a_damaged_record(open_db, db, mon
     assert "is not an access key" not in f"{result.output} {result.exception}"
     assert "Credentials added" not in result.output
     assert _rows(open_db) == before
+
+
+def test_edit_client_returns_the_row_as_saved(db):
+    assert db.touch_client(1, KEY, 5.0)
+
+    def change(client):
+        client.name = "new"
+        client.last_seen = 77.0
+
+    saved = db.edit_client(1, change)
+    assert (saved.name, saved.last_seen) == ("new", 5.0)
+    assert db.get_client_by_id(1).last_seen == 5.0
+
+
+class OldPlugin(AbstractRemoteDB):
+    """A plugin released before insert_item, replace_item_if_unchanged and
+    touch_item, for example an installed Redis plugin that was not updated."""
+
+    def __post_init__(self):
+        self.rows = {}
+
+    def add_item(self, client):
+        self.rows[client.client_id] = client.serialize()
+        return True
+
+    def search_by_value(self, key, val):
+        return [c for c in self if getattr(c, key) == val]
+
+    def __len__(self):
+        return len(self.rows)
+
+    def __iter__(self):
+        return iter([Client.deserialize(row) for row in self.rows.values()])
+
+
+def test_a_plugin_without_the_new_operations_works_as_before(monkeypatch):
+    monkeypatch.setattr("hivemind_core.database.DatabaseFactory.get_class",
+                        lambda name: OldPlugin)
+    db = ClientDatabase({"module": "old"})
+
+    assert db.add_client("a", KEY, password="p")
+    assert db.add_client("b", "b-key")
+    assert db.edit_client(1, _note, KEY).metadata == {"note": "n"}
+    assert db.touch_client(1, KEY, 5.0)
+    row = db.get_client_by_api_key(KEY)
+    assert (row.client_id, row.name, row.password, row.metadata, row.last_seen) == \
+        (1, "a", "p", {"note": "n"}, 5.0)
+
+    assert db.delete_client(KEY)
+    assert db.get_client_by_api_key(KEY) is None
+    assert not db.touch_client(1, KEY, 6.0)
+    assert db.edit_client(1, _note, KEY) is None
+    assert [(c.client_id, c.api_key) for c in db] == [(1, "revoked"), (2, "b-key")]
+    assert db.db.atomic_writes is False  # the server warns at its start
