@@ -151,7 +151,8 @@ WRITES = {
 
 @pytest.fixture
 def server(db):
-    proto = HiveMindListenerProtocol(agent_protocol=MagicMock(), db=db)
+    proto = HiveMindListenerProtocol(agent_protocol=MagicMock(), db=db,
+                                     identity=MagicMock(public_key="node"))
     client = HiveMindClientConnection(
         key=KEY, send_msg=MagicMock(), disconnect=MagicMock(), hm_protocol=proto,
         noise_transport=MagicMock())
@@ -194,6 +195,34 @@ def test_the_server_keeps_a_change_of_a_command(write, server, db, open_db):
     row, = _rows(open_db)
     assert row.metadata.pop("note") == "n"
     assert row.last_seen > 0 if write == "last seen" else row.metadata
+
+
+@pytest.mark.parametrize("hidden", ["the write", "the write and the read"])
+def test_a_read_that_the_plugin_hides_is_not_a_revoke(hidden, server, db):
+    """touch_item answers False, and the lookup None, when an old plugin
+    could not read the store."""
+    proto, client = server
+    client.resolve_user(db)
+    with patch.object(db.db, "touch_item", return_value=False):
+        if hidden == "the write":
+            proto.update_last_seen(client)
+        else:
+            with patch.object(db.db, "get_client_by_id", return_value=None), \
+                    patch.object(db.db, "refresh", return_value=None):
+                proto.update_last_seen(client)
+    client.disconnect.assert_not_called()
+    assert not client.disconnected
+
+    proto.update_last_seen(client)
+    assert db.get_client_by_id(1).last_seen > 0
+
+
+def test_a_revoke_that_the_write_finds_closes_the_connection(server, db, open_db):
+    proto, client = server
+    client.resolve_user(db)
+    _revoke(open_db)
+    proto.update_last_seen(client)
+    client.disconnect.assert_called()
 
 
 @pytest.mark.parametrize("atomic", [True, False])
