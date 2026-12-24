@@ -538,11 +538,9 @@ class TestMutationReplacementPath(unittest.TestCase):
         original = _msg("original:type")
         v = chain.review(original, client=None)
         self.assertFalse(v.denied)
-        # The replacement is observed via the message object that the next
-        # policy or observer would see — the chain returns a verdict with
-        # the accumulated mutations; the caller's reference to ``message``
-        # is NOT changed (replacement is runner-internal). We verify the
-        # replacement happened by checking the subsequent mutation path.
+        # the caller emits the object it gave to the chain
+        self.assertEqual(original.msg_type, "replaced:type")
+        self.assertEqual(original.data, {"replaced": True})
 
     def test_remaining_mutations_run_on_replacement(self):
         """Mutations that follow a replacement operate on the new message."""
@@ -550,11 +548,7 @@ class TestMutationReplacementPath(unittest.TestCase):
         original = _msg("original:type")
         v = chain.review(original, client=None)
         self.assertFalse(v.denied)
-        # The replacement happened internally; the _TagMutation ran on the
-        # replacement. We cannot directly observe the replacement message
-        # from the verdict (only the mutation list is returned), but we can
-        # use a spy mutation to confirm the tag was applied to the replacement
-        # by wiring a custom policy that chains both mutations.
+        self.assertEqual(original.data, {"replaced": True, "tag": "after-replace"})
 
     def test_replacement_message_used_by_next_policy(self):
         """When a mutation returns a replacement, the next policy in the
