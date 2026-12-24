@@ -886,6 +886,7 @@ class TestProtocolWiring(unittest.TestCase):
         proto = HiveMindListenerProtocol.__new__(HiveMindListenerProtocol)
         proto.agent_protocol = agent
         proto.binary_data_protocol = MagicMock()
+        proto.binary_data_protocol.handle_agent_message.return_value = False
         proto.identity = MagicMock()
         proto.identity.private_key = None
         proto.identity.public_key = None
