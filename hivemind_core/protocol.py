@@ -2731,21 +2731,42 @@ class HiveMindListenerProtocol:
                                     signature: str) -> Optional[Client]:
         """The client whose pinned key made ``signature``, or None.
 
-        The rows are read, not ``trusted_pubkeys``: a revoke clears the pin in
-        the row, and the copy in memory stays until a restart.
+        The rows are read, not ``trusted_pubkeys``: the copy in memory stays
+        after a revoke, until a restart.
 
         Raises IntercomPinUnavailable when the rows cannot be read.
         """
         try:
-            rows = list(self.db)
+            # a write that races with a revoke can leave the pin in the row
+            pins = [(row, row.metadata.get("intercom_pubkey"))
+                    for row in self.db if row.api_key != REVOKED_API_KEY]
         except Exception as e:
             raise IntercomPinUnavailable(
                 f"cannot read the INTERCOM pins: {e}") from e
-        for row in rows:
-            pinned = row.metadata.get("intercom_pubkey")
+        for row, pinned in pins:
             if pinned and _is_signed_by(pinned, ciphertext, signature):
                 return row
         return None
+
+    @staticmethod
+    def _refusal_of_relayed_intercom(inner: HiveMessage, signer: Client,
+                                     relay: HiveMindClientConnection) -> str:
+        """Why ``inner``, signed by ``signer``, may not run with the rights of
+        ``relay``, or "" when it may.
+
+        A relay cannot read an INTERCOM, so it cannot refuse what its
+        satellite has no right to send. This node knows both, and the message
+        needs the rights of both. The admission chain checks those of the
+        relay.
+        """
+        if inner.msg_type != HiveMessageType.BUS:
+            return f"it carries '{inner.msg_type}' and not a bus message"
+        if inner.payload.msg_type not in (signer.allowed_types or []):
+            return f"the sender may not send '{inner.payload.msg_type}'"
+        if relay.is_admin and not signer.is_admin:
+            # the session of an administrator is not translated
+            return "the relay is an administrator and the sender is not"
+        return ""
 
     # ------------------------------------------------- protocol v3 (Noise)
     def _get_pinned_client_noise_key(self, client: HiveMindClientConnection) -> Optional[str]:
@@ -4454,8 +4475,8 @@ class HiveMindListenerProtocol:
                             return True
                         if relayed_from is None:
                             LOG.error(f"INTERCOM signature verification failed for "
-                                      f"{client.peer}: it matches the pinned key "
-                                      f"of no client, dropping the message")
+                                      f"{client.peer}: no client of this server "
+                                      f"has the key, dropping the message")
                             return True
                 except IntercomPinUnavailable as e:
                     LOG.error(f"INTERCOM from {client.peer} dropped: {e}")
@@ -4503,17 +4524,12 @@ class HiveMindListenerProtocol:
         if not self._payload_is_usable(inner, client):
             return True
 
-        # The inner message runs with the rights of ``client``, as every
-        # message from below a relay does (HIVEMIND-NODE-1 §3.3). A relay
-        # cannot read an INTERCOM, so it cannot refuse a BROADCAST that its
-        # satellite has no right to send: only a BUS message passes.
         if relayed_from is not None:
-            if inner.msg_type != HiveMessageType.BUS:
-                LOG.warning(f"dropping the {inner.msg_type} in an INTERCOM of "
-                            f"'{relayed_from.name}' that {client.peer} relayed: "
-                            f"only a bus message can pass a relay")
+            refusal = self._refusal_of_relayed_intercom(inner, relayed_from, client)
+            if refusal:
+                LOG.warning(f"INTERCOM of '{relayed_from.name}' relayed by "
+                            f"{client.peer} dropped: {refusal}")
                 return True
-            LOG.debug(f"INTERCOM of '{relayed_from.name}' relayed by {client.peer}")
 
         if inner.msg_type == HiveMessageType.BUS:
             self.handle_bus_message(inner, client)

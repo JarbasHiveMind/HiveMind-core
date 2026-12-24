@@ -4,6 +4,8 @@ M0 -> R0 (relay) -> S0 and S1. M0 paired with S0 earlier, so it holds the key
 of S0. It has never seen S1. The origin of an INTERCOM is the owner of the key
 that signed it, not the connection that delivered it (HIVEMIND-CRYPTO-1 §4).
 """
+from dataclasses import replace
+
 import pytest
 
 pytest.importorskip("hivescope")
@@ -57,6 +59,11 @@ class Mesh:
         return self.master.agent_protocol.last_injected(UTTERANCE)
 
 
+def make_admin(mesh, satellite):
+    mesh.master.update_satellite(satellite.identity.access_key, is_admin=True)
+    mesh.master.hm_protocol.clients[satellite.peer].invalidate_user()
+
+
 @pytest.fixture
 def mesh():
     mesh = Mesh()
@@ -101,6 +108,18 @@ def test_the_intercom_of_a_revoked_satellite_is_refused(mesh):
     assert mesh.arrived is None
 
 
+def test_a_revoked_row_that_still_has_its_key_is_refused(mesh):
+    """A write of the server that races with a revoke puts the key back."""
+    key, db = mesh.known.identity.access_key, mesh.master.db
+    row = db.get_client_by_api_key(key)
+    mesh.master.revoke_satellite(key)
+    db.update_item(replace(row, api_key="revoked"))
+
+    mesh.send(mesh.known, mesh.envelope(mesh.known))
+
+    assert mesh.arrived is None
+
+
 def test_the_intercom_is_refused_when_the_pins_are_unreadable(mesh, monkeypatch):
     def fail(_):
         raise OSError("database down")
@@ -137,13 +156,33 @@ def test_the_relay_needs_the_right_to_send_the_message(mesh):
     assert mesh.arrived is None
 
 
+def test_the_sender_needs_the_right_to_send_the_message(mesh):
+    """The relay may send it, but can not see that S0 may not."""
+    mesh.master.update_satellite(mesh.known.identity.access_key,
+                                 allowed_types=[])
+
+    mesh.send(mesh.known, mesh.envelope(mesh.known))
+
+    assert mesh.arrived is None
+
+
+@pytest.mark.parametrize("sender_is_admin", [True, False])
+def test_an_administrator_relay_carries_only_an_administrator(mesh, sender_is_admin):
+    """The session of an administrator reaches the agent bus by its own name."""
+    make_admin(mesh, mesh.relay.upstream)
+    mesh.master.update_satellite(mesh.known.identity.access_key,
+                                 is_admin=sender_is_admin)
+
+    mesh.send(mesh.known, mesh.envelope(mesh.known))
+
+    assert (mesh.arrived is not None) is sender_is_admin
+
+
 @pytest.mark.parametrize("signer, reached", [("relay", 1), ("known", 0)])
-def test_a_satellite_can_not_broadcast_with_the_rights_of_its_relay(
-        mesh, signer, reached):
-    """The relay is an administrator and S0 is not."""
-    mesh.master.update_satellite(mesh.relay.upstream.identity.access_key,
-                                 is_admin=True)
-    mesh.master.hm_protocol.clients[mesh.relay.upstream.peer].invalidate_user()
+def test_only_a_bus_message_passes_a_relay(mesh, signer, reached):
+    """Both are administrators, so only the type can refuse the broadcast."""
+    make_admin(mesh, mesh.relay.upstream)
+    mesh.master.update_satellite(mesh.known.identity.access_key, is_admin=True)
     witness = mesh.topology.add_satellite("S2", mesh.master, link=Link())
     witness.connect(mesh.master, link=Link())
     sender = mesh.relay.upstream if signer == "relay" else mesh.known
@@ -155,3 +194,17 @@ def test_a_satellite_can_not_broadcast_with_the_rights_of_its_relay(
     received = witness.recorder.received(HiveMessageType.BROADCAST.value,
                                          direction="in")
     assert len(received) == reached
+
+
+@pytest.mark.parametrize("signer, reached", [("relay", 1), ("known", 0)])
+def test_the_type_of_the_inner_message_is_refused_and_not_only_its_payload(
+        mesh, signer, reached):
+    """Both may send the bus message that this SHARED_BUS carries."""
+    seen = []
+    mesh.master.hm_protocol.shared_bus_callback = seen.append
+    sender = mesh.relay.upstream if signer == "relay" else mesh.known
+
+    mesh.send(sender, mesh.envelope(sender, HiveMessage(
+        HiveMessageType.SHARED_BUS, payload=Message(UTTERANCE, {}))))
+
+    assert len(seen) == reached
