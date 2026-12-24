@@ -1721,17 +1721,13 @@ class HiveMindListenerProtocol:
             return
         try:
             binding = self._noise_psk_binding(key[0])
-            with self.db:
-                user = self._fresh_row(client)
-                if user is None:
-                    return
-                metadata = user.metadata if isinstance(user.metadata, dict) else {}
-                if metadata.get(self.NOISE_PSK_METADATA_KEY) != psk.hex() or \
-                        metadata.get(self.NOISE_PSK_BINDING_METADATA_KEY) != binding:
-                    metadata[self.NOISE_PSK_METADATA_KEY] = psk.hex()
-                    metadata[self.NOISE_PSK_BINDING_METADATA_KEY] = binding
-                    user.metadata = metadata
-                    self.db.update_item(user)
+
+            def store(user: Client) -> None:
+                user.metadata[self.NOISE_PSK_METADATA_KEY] = psk.hex()
+                user.metadata[self.NOISE_PSK_BINDING_METADATA_KEY] = binding
+
+            if self._edit_row(client, store) is None:
+                return
             self._persisted_noise_psk_keys().add(client.key)
         except Exception:
             LOG.exception("failed to persist the derived Noise PSK")
@@ -2040,19 +2036,25 @@ class HiveMindListenerProtocol:
         # meanwhile derive its PSK so the two derivations overlap
         self._prewarm_noise_psk(client)
 
-    def _fresh_row(self, client: HiveMindClientConnection) -> Optional[Client]:
-        """The database row of ``client``, read for a write.
+    def _client_row_id(self, client: HiveMindClientConnection) -> Optional[int]:
+        """The id of the database row of ``client``, or None without a row."""
+        user = client.resolve_user(self.db) or client.resolve_user(self.db, force=True)
+        if user is None or client.key == REVOKED_API_KEY:
+            return None
+        return user.client_id
 
-        ``update_item`` replaces the whole row, so a write of a row that was
-        read earlier undoes a revoke or a grant made in between. The read goes
-        by row id, because a backend may cache its lookup by access key.
+    def _edit_row(self, client: HiveMindClientConnection,
+                  change: Callable[[Client], None]) -> Optional[Client]:
+        """Change the database row of ``client``, see ``ClientDatabase.edit_client``.
+
         Returns None when the row is gone or no longer holds the access key of
         ``client``: it must not be written.
         """
-        client.resolve_user(self.db)  # learns the row id
-        user = client.resolve_user(self.db, force=True)
-        if user is None or not _holds_key(user, client.key):
+        row_id = self._client_row_id(client)
+        if row_id is None:
             return None
+        user = self.db.edit_client(row_id, change, client.key)
+        client.invalidate_user()
         return user
 
     def _close_if_revoked(self, client: HiveMindClientConnection,
@@ -2101,17 +2103,15 @@ class HiveMindListenerProtocol:
             if last_update is not None and mono_now - last_update < update_interval:
                 return
         try:
-            with self.db:
-                user = self._fresh_row(client)
-                if user is None:
-                    # revoked, gone or unreadable: nothing to update
-                    LOG.debug(f"can not update last seen, no row for {client.peer}")
-                    self._last_seen_updates.pop(client.key, None)
-                    self._close_if_revoked(client, client.resolve_user(self.db))
-                    return
-                user.last_seen = time.time()
-                LOG.debug(f"updated last seen timestamp: {client.peer} - {user.last_seen}")
-                self.db.update_item(user)
+            row_id = self._client_row_id(client)
+            last_seen = time.time()
+            if row_id is None or not self.db.touch_client(row_id, client.key, last_seen):
+                # revoked, gone or unreadable: nothing to update
+                LOG.debug(f"can not update last seen, no row for {client.peer}")
+                self._last_seen_updates.pop(client.key, None)
+                self._close_if_revoked(client, client.resolve_user(self.db, force=True))
+                return
+            LOG.debug(f"updated last seen timestamp: {client.peer} - {last_seen}")
         except Exception:
             # the caller can be a keepalive callback, where an exception
             # drops the connection
@@ -2701,21 +2701,17 @@ class HiveMindListenerProtocol:
         """Pin ``pubkey`` for this client identity in the database, then in
         memory. A pin that did not reach the database is no pin at all, so a
         failed write raises IntercomPinUnavailable and leaves memory alone."""
+        def pin(user: Client) -> None:
+            user.metadata["intercom_pubkey"] = pubkey
+
         try:
-            with self.db:
-                user = self._fresh_row(client)
-                if user is None:
-                    raise IntercomPinUnavailable(
-                        f"no client row for {client.peer} to pin against")
-                if not isinstance(user.metadata, dict):
-                    user.metadata = {}
-                user.metadata["intercom_pubkey"] = pubkey
-                self.db.update_item(user)
-        except IntercomPinUnavailable:
-            raise
+            user = self._edit_row(client, pin)
         except Exception as e:
             raise IntercomPinUnavailable(
                 f"cannot persist the INTERCOM pin for {client.peer}: {e}") from e
+        if user is None:
+            raise IntercomPinUnavailable(
+                f"no client row for {client.peer} to pin against")
         self.trusted_pubkeys[client.key] = pubkey
 
     # ------------------------------------------------- protocol v3 (Noise)
@@ -2754,14 +2750,11 @@ class HiveMindListenerProtocol:
 
     def _pin_client_noise_key(self, client: HiveMindClientConnection, pubkey: str) -> None:
         """Persist a client's Noise static public key against its identity."""
+        def pin(user: Client) -> None:
+            user.metadata["noise_pubkey"] = pubkey
+
         try:
-            with self.db:
-                user = self._fresh_row(client)
-                if user is None:
-                    return
-                user.metadata = user.metadata or {}
-                user.metadata["noise_pubkey"] = pubkey
-                self.db.update_item(user)
+            self._edit_row(client, pin)
         except Exception:
             LOG.exception("failed to pin client noise key")
 

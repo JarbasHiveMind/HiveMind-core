@@ -66,6 +66,12 @@ def _make_protocol():
     db.get_client_by_api_key.return_value = db_user
     db.refresh.return_value = db_user
 
+    def edit_client(client_id, change, api_key=None):
+        change(db_user)
+        return db_user
+
+    db.edit_client.side_effect = edit_client
+
     return HiveMindListenerProtocol(agent_protocol=agent, db=db)
 
 
@@ -200,7 +206,7 @@ class TestIntercomSignatureVerification(unittest.TestCase):
             HiveMessage(HiveMessageType.HELLO, payload={"pubkey": self.client_pub}),
             self.client)
         assert db_user.metadata["intercom_pubkey"] == self.client_pub
-        self.proto.db.update_item.assert_called_with(db_user)
+        self.proto.db.edit_client.assert_called()
 
         restarted = _make_protocol()
         restarted.db.get_client_by_api_key.return_value = db_user
@@ -243,7 +249,7 @@ class TestIntercomSignatureVerification(unittest.TestCase):
         say otherwise, and the failure is reported."""
         db_user = self.proto.db.get_client_by_api_key.return_value
         db_user.metadata = {}
-        self.proto.db.update_item.side_effect = OSError("disk full")
+        self.proto.db.edit_client.side_effect = OSError("disk full")
         self.client.is_admin = True
         with patch("hivemind_core.protocol.LOG") as mock_log:
             self.proto.handle_hello_message(

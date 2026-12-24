@@ -496,6 +496,10 @@ class HiveMindService:
     def run(self):
         self._status.set_started()
         init_server_config()
+        if not self.db.db.atomic_writes:
+            LOG.warning(f"the database plugin {type(self.db.db).__name__} can lose a "
+                        f"change when a hivemind-core command and this server write "
+                        f"at the same time. Check if there is a later version.")
 
         # start/connect agent protocol that will handle HiveMessage payloads
         agent_class, agent_config = get_agent_protocol()

@@ -1,13 +1,17 @@
 # hivemind-core
 # Copyright (C) 2026 Casimiro Ferreira
 # SPDX-License-Identifier: Apache-2.0
-from typing import Any, Dict, List, Optional, Iterable
+import copy
+from typing import Any, Callable, Dict, List, Optional, Iterable
 
 from ovos_utils.log import LOG
 
 from hivemind_core.config import get_server_config
 from hivemind_plugin_manager import DatabaseFactory
 from hivemind_plugin_manager.database import Client
+
+#: how often an edit starts again because another process was first
+EDIT_ATTEMPTS = 10
 
 
 class ClientDatabase:
@@ -72,8 +76,7 @@ class ClientDatabase:
             if v:
                 meta.setdefault(k, list(v))
 
-        user = self.get_client_by_api_key(key)
-        if user:
+        def update(user: Client) -> None:
             if name:
                 user.name = name
             if allowed_types:
@@ -90,18 +93,52 @@ class ClientDatabase:
                 merged = dict(user.metadata)
                 merged.update(meta)
                 user.metadata = merged
-            return self.db.update_item(user)
 
-        user = Client(
-            api_key=key,
-            name=name,
-            client_id=self.total_clients() + 1,
-            is_admin=admin,
-            password=password,
-            allowed_types=allowed_types or [],
-            metadata=meta,
-        )
-        return self.db.add_item(user)
+        try:
+            user = self.get_client_by_api_key(key)
+            if user:
+                return self.edit_client(user.client_id, update, key) is not None
+            self.db.insert_item(Client(
+                api_key=key,
+                name=name,
+                client_id=0,  # the backend gives the id
+                is_admin=admin,
+                password=password,
+                allowed_types=allowed_types or [],
+                metadata=meta,
+            ))
+            return True
+        except Exception as e:
+            LOG.error(f"the database did not add the client: {e}")
+            return False
+
+    def edit_client(self, client_id: int, change: Callable[[Client], None],
+                    api_key: Optional[str] = None) -> Optional[Client]:
+        """Change one client without losing a change of another process.
+
+        ``change`` gets a copy of the row and edits it. It runs again with the
+        new row when another process was first, so it must have no other
+        effect. The result is saved when this method returns. ``last_seen``
+        is not written, see :meth:`touch_client`.
+
+        Returns the client as saved, or None when there is no such row or when
+        it does not hold ``api_key``. Raises when the backend can not save it.
+        """
+        for _ in range(EDIT_ATTEMPTS):
+            old = self.db.get_client_by_id(client_id)
+            if old is None or api_key not in (None, old.api_key):
+                return None
+            new = copy.deepcopy(old)
+            change(new)
+            if new.same_row(old) or self.db.replace_item_if_unchanged(old, new):
+                return new
+        raise RuntimeError(f"client {client_id} was changed by another process "
+                           f"{EDIT_ATTEMPTS} times during one edit")
+
+    def touch_client(self, client_id: int, api_key: str, last_seen: float) -> bool:
+        """Save ``last_seen`` and no other field. Returns False when the row
+        does not hold ``api_key``."""
+        return self.db.touch_item(client_id, api_key, last_seen)
 
     def update_item(self, client: Client) -> bool:
         """Returns False, and logs an error, when the backend refused it."""

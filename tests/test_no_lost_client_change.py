@@ -1,0 +1,209 @@
+"""The server and a command write one client list, and no change is lost.
+
+Each test lets a second ``ClientDatabase``, as in another process, write
+between the read and the write of the first one.
+"""
+from contextlib import contextmanager
+from unittest.mock import MagicMock, patch
+
+import pytest
+from hivemind_plugin_manager.database import Client
+
+from hivemind_core.database import EDIT_ATTEMPTS, ClientDatabase
+from hivemind_core.protocol import (HiveMindClientConnection,
+                                    HiveMindListenerProtocol,
+                                    IntercomPinUnavailable)
+from hivemind_core.service import HiveMindService
+
+KEY = "a-key"
+
+
+@pytest.fixture(params=["hivemind-sqlite-db-plugin", "hivemind-json-db-plugin"])
+def open_db(request, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    config = {"module": request.param, request.param: {"name": "clients"}}
+    return lambda: ClientDatabase(config)
+
+
+@pytest.fixture
+def db(open_db):
+    db = open_db()
+    assert db.add_client("kitchen", KEY, password="p")
+    db.commit()
+    return db
+
+
+@contextmanager
+def _before_each_write(db, write):
+    """Call ``write`` when ``db`` has read a row and is about to write it."""
+    def first(method):
+        def write_then_call(*args):
+            write()
+            return method(*args)
+        return write_then_call
+
+    with patch.object(db.db, "replace_item_if_unchanged",
+                      first(db.db.replace_item_if_unchanged)), \
+            patch.object(db.db, "touch_item", first(db.db.touch_item)):
+        yield
+
+
+def _revoke(open_db):
+    with open_db() as other:
+        other.delete_client(KEY)
+
+
+def _note(client):
+    client.metadata["note"] = "n"
+
+
+def _grant(client):
+    client.allowed_types.append("speak")
+
+
+def _rows(open_db):
+    return sorted(open_db(), key=lambda c: c.client_id)
+
+
+def test_an_edit_keeps_the_change_of_another_process(db, open_db):
+    with _before_each_write(db, lambda: open_db().edit_client(1, lambda c: setattr(c, "name", "hall"))):
+        saved = db.edit_client(1, _grant)
+
+    for row in (saved, *_rows(open_db)):
+        assert (row.name, row.allowed_types) == ("hall", ["speak"])
+
+
+def test_an_edit_does_not_undo_a_revoke(db, open_db):
+    with _before_each_write(db, lambda: _revoke(open_db)):
+        assert db.edit_client(1, _grant, KEY) is None
+
+    assert [c.api_key for c in _rows(open_db)] == ["revoked"]
+
+
+def test_an_edit_that_is_always_late_raises(db, open_db):
+    names = iter(range(EDIT_ATTEMPTS + 1))
+
+    def rename():
+        open_db().edit_client(1, lambda c, n=next(names): setattr(c, "name", str(n)))
+
+    with _before_each_write(db, rename), pytest.raises(RuntimeError):
+        db.edit_client(1, _grant)
+
+    assert [c.name for c in _rows(open_db)] == [str(EDIT_ATTEMPTS - 1)]
+
+
+def test_an_edit_of_a_missing_client_or_a_wrong_key_changes_nothing(db, open_db):
+    assert db.edit_client(2, _grant) is None
+    assert db.edit_client(1, _grant, "other") is None
+    assert not db.touch_client(1, "other", 9.0)
+    assert [(c.allowed_types, c.last_seen) for c in _rows(open_db)] == [([], -1)]
+
+
+def test_a_new_client_does_not_replace_one_after_a_gap(open_db):
+    db = open_db()
+    assert db.db.add_item(Client(2, "first")) and db.commit()
+
+    assert db.add_client("second", "second-key")
+
+    assert [c.api_key for c in _rows(open_db)] == ["first", "second-key"]
+
+
+def test_two_adds_at_the_same_time_keep_both_clients(open_db):
+    db = open_db()
+    look_up = db.db.get_client_by_api_key
+
+    def look_up_then_add(key):
+        found = look_up(key)
+        assert open_db().add_client("other", "other-key")
+        return found
+
+    with patch.object(db.db, "get_client_by_api_key", look_up_then_add):
+        assert db.add_client("mine", "my-key")
+
+    assert {c.name for c in _rows(open_db)} == {"other", "mine"}
+
+
+def test_the_second_add_with_one_key_fails(open_db):
+    db = open_db()
+    look_up = db.db.get_client_by_api_key
+
+    def look_up_then_add(key):
+        found = look_up(key)
+        assert open_db().add_client("other", key)
+        return found
+
+    with patch.object(db.db, "get_client_by_api_key", look_up_then_add):
+        assert db.add_client("mine", KEY) is False
+
+    assert [c.name for c in _rows(open_db)] == ["other"]
+
+
+# --- the writes of the server
+
+WRITES = {
+    "noise pin": lambda proto, client: proto._pin_client_noise_key(client, "pin"),
+    "intercom pin": lambda proto, client: proto._pin_intercom_key(client, "pin"),
+    "noise psk": lambda proto, client: proto._persist_noise_psk(
+        client, (b"password", "node"), b"k" * 32),
+    "last seen": lambda proto, client: proto.update_last_seen(client),
+}
+
+
+@pytest.fixture
+def server(db):
+    proto = HiveMindListenerProtocol(agent_protocol=MagicMock(), db=db)
+    client = HiveMindClientConnection(
+        key=KEY, send_msg=MagicMock(), disconnect=MagicMock(), hm_protocol=proto,
+        noise_transport=MagicMock())
+    return proto, client
+
+
+@pytest.mark.parametrize("write", WRITES)
+def test_the_server_saves(write, server, open_db):
+    WRITES[write](*server)
+
+    row, = _rows(open_db)
+    assert row.api_key == KEY
+    assert row.last_seen > 0 if write == "last seen" else row.metadata
+
+
+@pytest.mark.parametrize("write", WRITES)
+def test_the_server_does_not_undo_a_revoke(write, server, db, open_db):
+    proto, client = server
+    client.resolve_user(db)
+
+    with _before_each_write(db, lambda: _revoke(open_db)):
+        if write == "intercom pin":
+            with pytest.raises(IntercomPinUnavailable):
+                WRITES[write](proto, client)
+        else:
+            WRITES[write](proto, client)
+
+    row, = _rows(open_db)
+    assert (row.api_key, row.last_seen, row.metadata) == ("revoked", -1, {})
+
+
+@pytest.mark.parametrize("write", WRITES)
+def test_the_server_keeps_a_change_of_a_command(write, server, db, open_db):
+    proto, client = server
+    client.resolve_user(db)
+
+    with _before_each_write(db, lambda: open_db().edit_client(1, _note)):
+        WRITES[write](proto, client)
+
+    row, = _rows(open_db)
+    assert row.metadata.pop("note") == "n"
+    assert row.last_seen > 0 if write == "last seen" else row.metadata
+
+
+@pytest.mark.parametrize("atomic", [True, False])
+def test_the_server_warns_about_a_plugin_that_can_lose_a_change(atomic):
+    db = MagicMock()
+    db.db.atomic_writes = atomic
+    service = HiveMindService(identity=MagicMock(), db=db)
+    with patch("hivemind_core.service.LOG") as log, \
+            patch("hivemind_core.service.init_server_config"), \
+            patch("hivemind_core.service.get_agent_protocol", side_effect=KeyError):
+        with pytest.raises(KeyError):
+            service.run()
+    assert log.warning.called is not atomic

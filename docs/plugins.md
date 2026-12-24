@@ -99,6 +99,8 @@ A database plugin stores the client rows. The `hivemind-core` CLI and the server
 | `hivemind-json-db-plugin` (dependency of the server) | `hivemind-json-db-plugin` |
 | `hivemind-redis-database` | `hivemind-redis-db-plugin` |
 
+The server and a `hivemind-core` command can write the client list at the same time. These three plugins keep both changes. A plugin that does not support this can lose one of them, and the server then logs a warning when it starts. A Redis Cluster without a hash tag has one limit, see the docs of that plugin.
+
 To change the backend, copy the clients first, then change `database.module`:
 
 ```bash
