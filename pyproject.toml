@@ -62,7 +62,7 @@ dependencies = [
     "hivemind-websocket-protocol>=1.0.1a1,<2.0.0",
     "hivemind-ovos-agent-plugin>=0.4.0a1,<1.0.0",
     # transformer pipeline runner services on the text/bus path
-    "ovos-plugin-manager>=2.10.0a1,<3.0.0",
+    "ovos-plugin-manager>=2.10.0a1,<4.0.0",
     "setuptools",
 ]
 

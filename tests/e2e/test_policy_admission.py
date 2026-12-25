@@ -243,8 +243,8 @@ def test_intent_blacklist_injected_into_session():
 
 def test_db_changes_picked_up_between_messages():
     """Backwards-compat lock for the old ``self.db.sync()`` behaviour:
-    updating a client row mid-session takes effect on the next message
-    without restart.
+    updating a client row mid-session takes effect without a restart, when
+    the 5 seconds that a connection may use its cached row are over.
 
     Uses a unique skill name to avoid contamination from any other test
     that adds well-known skill names — OVOS Session defaults are
@@ -276,11 +276,12 @@ def test_db_changes_picked_up_between_messages():
             allowed_types=["recognizer_loop:utterance"],
             skill_blacklist=[unique],
         )
+        s._connection._resolved_user_ts = 0.0
         _send_utterance(s, "second")
         assert _wait_for(lambda: len(seen) >= 2)
         bl2 = seen[-1].context.get("session", {}).get("blacklisted_skills", [])
         assert unique in bl2, (
-            f"db.sync() didn't pick up the new blacklist: {bl2}"
+            f"the new blacklist was not read: {bl2}"
         )
     finally:
         b.stop_all()
