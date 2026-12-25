@@ -69,6 +69,26 @@ When the server cannot read the pin from the database, it refuses the connection
 
 The `pubkey` in the HELLO of a client is a second pin, for INTERCOM signatures. The server accepts only the PEM text of an RSA public key there. It ignores any other value, and it treats an empty string as "no key".
 
+### INTERCOM through a relay
+
+An INTERCOM is a message that only the node it is addressed to can read. A relay is a server that is also a client of another server, here the main server. A satellite behind a relay can send an INTERCOM to the main server, and the relay cannot read it. This section is only about INTERCOM.
+
+The main server must know the INTERCOM key of the satellite, which is not its access key. The satellite sends that key when it connects:
+
+1. On the main server, run `hivemind-core add-client` for the satellite.
+2. Connect the satellite directly to the main server with those credentials. It is enough that the connection succeeds once.
+3. Connect the satellite to the relay again, with the credentials for the relay.
+
+The main server compares the signature of each INTERCOM with the keys that it knows. The message then needs the rights of the satellite and of the relay on the main server:
+
+- It is a bus message (`BUS`).
+- Its type is in the `allowed_types` of both. `hivemind-core allow-msg <type> <id>` adds a type.
+- The relay is not an administrator, or the satellite is one too.
+
+The other limits, such as the skill blacklist, are those of the relay. An INTERCOM travels in a PROPAGATE or an ESCALATE, so the satellite needs that permission on the relay, and the relay needs it on the main server.
+
+The `source` of the message is the relay. An answer goes to the relay, which can read it, and not to the satellite. The satellite also gets no reply when the main server drops the message. The log of the main server gives the reason (see [Troubleshooting](troubleshooting.md#messages)).
+
 ### Handshake rate limit
 
 The rate limit is a defence against password guesses. The server counts failed handshakes for each access key and for each source IP inside a sliding window. When a count reaches its limit, the server refuses the next handshake from that key or that IP before it sends Noise message 2. The refusal lasts until the oldest failure leaves the window. A successful handshake does not reset a count.

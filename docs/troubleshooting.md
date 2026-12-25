@@ -59,6 +59,8 @@ A wrong password fails on the client side. The server sees a client that closes 
 | `hive.policy.denied`, code `backend_unavailable` | the agent bus is not available | start the agent; for OpenVoiceOS, the message bus on `127.0.0.1:8181` |
 | `hive.policy.denied`, code `policy_chain_unavailable` | the policy chain did not build | read the log line `failed to build policy chain; installing DenyAllPolicy fallback`, then fix `policy.chain` |
 | close code 4003 | the client sent BROADCAST, PROPAGATE, ESCALATE, QUERY or CASCADE without the permission | grant it with `allow-broadcast`, `allow-propagate` or `allow-escalate`; BROADCAST also needs `make-admin` |
+| `INTERCOM signature verification failed for <client>` | the server does not know the INTERCOM key of the sender | for a satellite behind a relay, do the steps in [INTERCOM through a relay](security.md#intercom-through-a-relay). For a revoked or reinstalled satellite, delete the client and add it again |
+| `INTERCOM of '<satellite>' relayed by <relay> dropped: ...` | the satellite has no right to this message. The end of the line gives the reason | for a type, `hivemind-core allow-msg <type> <id>` with the id of the satellite. For an administrator relay, make the relay a normal client |
 
 ### Start-up
 
