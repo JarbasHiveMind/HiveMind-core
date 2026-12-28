@@ -1,5 +1,45 @@
 # Changelog
 
+## [5.4.23a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.23a1) (2026-12-25)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.22a1...5.4.23a1)
+
+**Merged pull requests:**
+
+- fix: accept ovos-plugin-manager 3 [\#517](https://github.com/JarbasHiveMind/HiveMind-core/pull/517) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [5.4.22a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.22a1) (2026-12-24)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.21a1...5.4.22a1)
+
+**Closed issues:**
+
+- One audio request of a satellite is handled twice when OVOS and an audio plugin share the bus [\#513](https://github.com/JarbasHiveMind/HiveMind-core/issues/513)
+
+**Merged pull requests:**
+
+- fix: offer a client message to the binary plugin before the agent bus [\#514](https://github.com/JarbasHiveMind/HiveMind-core/pull/514) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [5.4.21a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.21a1) (2026-12-24)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.20a1...5.4.21a1)
+
+**Merged pull requests:**
+
+- fix: give the agent the replacement message of a policy mutation [\#492](https://github.com/JarbasHiveMind/HiveMind-core/pull/492) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [5.4.20a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.20a1) (2026-12-24)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.19a1...5.4.20a1)
+
+**Closed issues:**
+
+- the presence extra installs a hivemind-ggwave that sends the pairing password to a web service [\#469](https://github.com/JarbasHiveMind/HiveMind-core/issues/469)
+
+**Merged pull requests:**
+
+- fix: require a hivemind-ggwave that keeps the pairing password local [\#470](https://github.com/JarbasHiveMind/HiveMind-core/pull/470) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [5.4.19a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.4.19a1) (2026-12-23)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.4.18a2...5.4.19a1)
@@ -356,25 +396,13 @@
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.4a1...5.3.5a1)
 
-**Merged pull requests:**
-
-- fix: treat ovos.utterance.handle like recognizer\_loop:utterance [\#388](https://github.com/JarbasHiveMind/HiveMind-core/pull/388) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
-
 ## [5.3.4a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.4a1) (2026-10-20)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.3a1...5.3.4a1)
 
-**Merged pull requests:**
-
-- fix: apply first-run transport defaults to a server.json without network\_protocol [\#386](https://github.com/JarbasHiveMind/HiveMind-core/pull/386) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
-
 ## [5.3.3a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.3a1) (2026-09-28)
 
 [Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/5.3.2a2...5.3.3a1)
-
-**Merged pull requests:**
-
-- fix: the node owns the Layer-1 routing keys, a peer writes neither [\#382](https://github.com/JarbasHiveMind/HiveMind-core/pull/382) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
 
 ## [5.3.2a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/5.3.2a2) (2026-09-28)
 
@@ -690,15 +718,15 @@
 
 ## [4.11.1a3](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.11.1a3) (2026-08-03)
 
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.11.1a2...4.11.1a3)
-
-## [4.11.1a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.11.1a2) (2026-08-03)
-
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.11.1a1...4.11.1a2)
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.11.1a1...4.11.1a3)
 
 ## [4.11.1a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.11.1a1) (2026-08-03)
 
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.11.0a1...4.11.1a1)
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.11.1a2...4.11.1a1)
+
+## [4.11.1a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.11.1a2) (2026-08-03)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.11.0a1...4.11.1a2)
 
 ## [4.11.0a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.11.0a1) (2026-08-03)
 
@@ -722,15 +750,15 @@
 
 ## [4.10.12a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.10.12a1) (2026-08-02)
 
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.10.11a1...4.10.12a1)
-
-## [4.10.11a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.10.11a1) (2026-08-02)
-
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.10.10a1...4.10.11a1)
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.10.10a1...4.10.12a1)
 
 ## [4.10.10a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.10.10a1) (2026-08-02)
 
-[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.10.9a2...4.10.10a1)
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.10.11a1...4.10.10a1)
+
+## [4.10.11a1](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.10.11a1) (2026-08-02)
+
+[Full Changelog](https://github.com/JarbasHiveMind/HiveMind-core/compare/4.10.9a2...4.10.11a1)
 
 ## [4.10.9a2](https://github.com/JarbasHiveMind/HiveMind-core/tree/4.10.9a2) (2026-08-02)
 

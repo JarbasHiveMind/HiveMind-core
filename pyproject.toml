@@ -46,8 +46,8 @@ dependencies = [
     "hivemind_bus_client>=1.3.2a2,<2.0.0",
     "ovos_utils>=0.0.33,<1.0.0",
     "pybase64",
-    # 0.10.0a1 added NetworkProtocol.stop, which the shutdown calls
-    "hivemind-plugin-manager>=0.10.0a1,<1.0.0",
+    # 0.12.0a1 added BinaryDataHandlerProtocol.handle_agent_message, which core calls
+    "hivemind-plugin-manager>=0.12.0a1,<1.0.0",
     "ovos-bus-client>=2.8.3a1",
     # 1.0.4a1 makes store() atomic; before it a failed save truncates server.json
     "json-database>=1.0.4a1",
@@ -62,12 +62,12 @@ dependencies = [
     "hivemind-websocket-protocol>=1.0.1a1,<2.0.0",
     "hivemind-ovos-agent-plugin>=0.4.0a1,<1.0.0",
     # transformer pipeline runner services on the text/bus path
-    "ovos-plugin-manager>=2.10.0a1,<3.0.0",
+    "ovos-plugin-manager>=2.10.0a1,<4.0.0",
     "setuptools",
 ]
 
 [project.optional-dependencies]
-presence = ["hivemind-presence", "hivemind-ggwave"]
+presence = ["hivemind-presence", "hivemind-ggwave>=0.0.6a1"]
 test = [
     "pytest",
     "pytest-cov",
