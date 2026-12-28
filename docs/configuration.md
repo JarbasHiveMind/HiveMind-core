@@ -67,7 +67,7 @@ To see the result, run `hivemind-core print-config`.
 | `dialog_transformers` | `{}` | OVOS dialog transformer plugins for QUERY and CASCADE answers |
 | `ping_flood_interval` | `30` | minimum seconds between two PING floods that this server sends to the mesh |
 | `max_flood_hops` | `0` | hop ceiling for PROPAGATE and CASCADE (HIVEMIND-NODE-1 §4). The node handles a message whose `route` carries more hops than this, but does not forward it. A relay adds one hop on the way down and two hops on the way up. The ceiling also applies to a QUERY that the upstream server sends down. It does not bound BROADCAST, which records no relay hop. `0` sets no ceiling |
-| `last_seen_update_interval` | `60` | minimum seconds between two writes of the `last_seen` time of one client; `0` writes on each message |
+| `last_seen_update_interval` | `60` | minimum seconds between two writes of the `last_seen` time of one client, also after a write that failed; `0` writes on each message |
 | `handshake_failures_per_key` | `5` | failed handshakes for one access key, inside the window, that block that key; `0` turns the limit off |
 | `handshake_failures_per_ip` | `20` | failed handshakes from one source IP, inside the window, that block that IP; `0` turns the limit off |
 | `handshake_failure_window` | `60` | the length of the window for the two limits above, in seconds |

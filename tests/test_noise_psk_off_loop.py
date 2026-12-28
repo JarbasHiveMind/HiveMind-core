@@ -65,8 +65,10 @@ class _Db:
     def refresh(self, client_id):
         return self.row
 
-    def update_item(self, user):
-        self.updates.append(dict(user.metadata or {}))
+    def edit_client(self, client_id, change, api_key=None):
+        change(self.row)
+        self.updates.append(dict(self.row.metadata))
+        return self.row
 
 
 class _ManualExecutor:

@@ -101,6 +101,8 @@ A database plugin stores the client rows. The `hivemind-core` CLI and the server
 | `hivemind-json-db-plugin` (dependency of the server) | `hivemind-json-db-plugin` |
 | `hivemind-redis-database` | `hivemind-redis-db-plugin` |
 
+The server and a `hivemind-core` command can write the client list at the same time. These versions keep both changes: `hivemind-sqlite-database` 0.5.0a1, `hivemind-json-db-plugin` 0.1.0a1 and `hivemind-redis-database` 0.2.0a1, or later. An older version or another plugin works too, but it can lose one of the changes, and the server logs a warning when it starts. To update the Redis plugin, use `uv pip install --upgrade --prerelease=allow hivemind-redis-database`. A Redis Cluster without a hash tag has one limit, see the docs of that plugin.
+
 To change the backend, copy the clients first, then change `database.module`:
 
 ```bash
