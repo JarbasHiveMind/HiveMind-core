@@ -71,23 +71,48 @@ The `pubkey` in the HELLO of a client is a second pin, for INTERCOM signatures. 
 
 ### INTERCOM through a relay
 
-An INTERCOM is a message that only the node it is addressed to can read. A relay is a server that is also a client of another server, here the main server. A satellite behind a relay can send an INTERCOM to the main server, and the relay cannot read it. This section is only about INTERCOM.
+An INTERCOM is a message that only the node it is addressed to can read. A relay is a server that is also a client of another server, here the main server (see [Upstream](configuration.md#upstream)). A satellite behind a relay can send an INTERCOM to the main server, and the relay cannot read it.
 
-The main server must know the INTERCOM key of the satellite, which is not its access key. The satellite sends that key when it connects:
+The main server must know the INTERCOM key of the satellite, which is not its access key. The satellite sends that key when it connects to the main server directly:
 
-1. On the main server, run `hivemind-core add-client` for the satellite.
-2. Connect the satellite directly to the main server with those credentials. It is enough that the connection succeeds once.
-3. Connect the satellite to the relay again, with the credentials for the relay.
+1. Find the client of the satellite on the main server with `hivemind-core list-clients`. If the satellite has a client there, use it, and do not add the satellite again. If not, add one: `hivemind-core add-client --name kitchen`. Do not give a deleted client its old access key again, because the server can then fail to store the INTERCOM key.
+2. On the main server, permit the message type for the client of the satellite and for the client of the relay. For the type `recognizer_loop:utterance`, run `hivemind-core allow-msg recognizer_loop:utterance <id>` once for each id.
+3. On the satellite, store the credentials for the main server and connect one time. Use the `--app` name that the satellite already uses:
+
+   ```bash
+   hivemind-client --app kitchen set-identity --key ACCESS_KEY --password PASSWORD --host MAIN_SERVER --port 5678 --siteid kitchen
+   hivemind-client --app kitchen test-identity
+   ```
+
+4. Run `set-identity` again with the credentials, the host and the port that the satellite uses for the relay, and with the same `--app` name.
+
+Each `--app` name has its own keys. Both servers must know the satellite by the keys of the same name. A server that knows it by another name refuses it with `client Noise static key contradicts the pinned key`. On that server, delete the client and add it with a new access key. Then do steps 2 to 4 again, because the client has a new id. `reset-noise-pin` is not sufficient on the main server, because it does not clear the INTERCOM key.
+
+To send an INTERCOM, an application calls `HiveMessageBusClient.emit_intercom` with the identity of that `--app` name. It addresses the message with the public key of the main server, which is `public_key` in `~/.config/hivemind/hivemind-core/_identity.json` there. No `hivemind-client` command sends an INTERCOM. When the message arrives, the log of the main server has the line `Forwarding message '<type>' to agent bus from client: <relay>`.
 
 The main server compares the signature of each INTERCOM with the keys that it knows. The message then needs the rights of the satellite and of the relay on the main server:
 
 - It is a bus message (`BUS`).
-- Its type is in the `allowed_types` of both. `hivemind-core allow-msg <type> <id>` adds a type.
+- Its type is in the `allowed_types` of both.
 - The relay is not an administrator, or the satellite is one too.
+
+When more than one client has the key of the satellite, it is enough that one of them has all these rights.
 
 The other limits, such as the skill blacklist, are those of the relay. An INTERCOM travels in a PROPAGATE or an ESCALATE, so the satellite needs that permission on the relay, and the relay needs it on the main server.
 
-The `source` of the message is the relay. An answer goes to the relay, which can read it, and not to the satellite. The satellite also gets no reply when the main server drops the message. The log of the main server gives the reason (see [Troubleshooting](troubleshooting.md#messages)).
+The satellite does not learn if the main server accepts or drops the message. The log of the main server gives the reason for a drop (see [Troubleshooting](troubleshooting.md#messages)).
+
+#### Who can read the answer
+
+The answer is not private. The `source` of the message is the relay, so the main server sends the answer to the relay, which can read it. The satellite does not get it. The answer also carries the session of the satellite, with its location and its language. If the answer must be private, connect the satellite directly to the main server.
+
+A relay gives a PROPAGATE to all its satellites, so each of them gets a copy that it cannot read. The signature shows which key signed the message. It does not show who wrote the message or when. A satellite that is also a client of the main server can thus send its copy again. If that client has the right to send the message, the main server runs the message again. It sends that client the answer, with the session of the first satellite. `emit_intercom` uses a PROPAGATE and has no option to change this. An application that builds the message itself can put the INTERCOM in an ESCALATE, which the relay does not give to its other satellites.
+
+#### The cost of the signature
+
+The main server compares the signature of a relayed INTERCOM with the key of each client. This takes 0.4 to 1 ms for each client on a fast desktop processor, and other messages wait during that time. A satellite of the relay that is no client of the main server can cause this cost too.
+
+On the relay, `hivemind-core blacklist-propagate <id>` and `hivemind-core blacklist-escalate <id>` stop such a satellite. They also stop CASCADE and QUERY, and the relay disconnects a satellite that sends one of these messages without the permission. Do not use them on the main server for the relay, because its satellites then lose these messages too.
 
 ### Handshake rate limit
 
