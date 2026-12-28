@@ -65,12 +65,18 @@ def make_admin(mesh, satellite):
 
 
 @pytest.fixture
-def mesh():
+def new_mesh():
+    """A mesh where S0 has not paired with M0."""
     mesh = Mesh()
     try:
-        yield mesh.start()
+        yield mesh
     finally:
         mesh.topology.stop_all()
+
+
+@pytest.fixture
+def mesh(new_mesh):
+    return new_mesh.start()
 
 
 @pytest.mark.parametrize("wrapper", [HiveMessageType.PROPAGATE,
@@ -164,6 +170,41 @@ def test_the_sender_needs_the_right_to_send_the_message(mesh):
     mesh.send(mesh.known, mesh.envelope(mesh.known))
 
     assert mesh.arrived is None
+
+
+def first_row_with_the_key_of(mesh, satellite):
+    return next(row for row in mesh.master.db
+                if row.metadata.get("intercom_pubkey") == satellite.identity.public_key)
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="HiveMind-core#498")
+def test_an_older_client_of_the_same_satellite_does_not_block_it(new_mesh):
+    """The operator added S0 a second time. The first client has no rights."""
+    new_mesh.known.connect(new_mesh.master, link=Link(host="ws://m0"),
+                           allowed_types=[])
+    new_mesh.known.disconnect()
+    new_mesh.known.identity.access_key = None  # the next connect adds a client
+    mesh = new_mesh.start()
+    assert first_row_with_the_key_of(mesh, mesh.known).allowed_types == []
+
+    mesh.send(mesh.known, mesh.envelope(mesh.known))
+
+    assert mesh.arrived is not None
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="HiveMind-core#498")
+def test_a_client_that_announces_the_key_of_a_satellite_does_not_block_it(new_mesh):
+    """S2 has no rights. It says in its first HELLO that the key of S0 is its own."""
+    other = new_mesh.topology.add_satellite("S2", new_mesh.master, link=Link())
+    other.identity.public_key = new_mesh.known.identity.public_key
+    other.connect(new_mesh.master, link=Link(), allowed_types=[])
+    mesh = new_mesh.start()
+    assert (first_row_with_the_key_of(mesh, mesh.known).api_key
+            == other.identity.access_key)
+
+    mesh.send(mesh.known, mesh.envelope(mesh.known))
+
+    assert mesh.arrived is not None
 
 
 @pytest.mark.parametrize("sender_is_admin", [True, False])
