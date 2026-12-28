@@ -2727,9 +2727,12 @@ class HiveMindListenerProtocol:
                 f"cannot persist the INTERCOM pin for {client.peer}: {e}") from e
         self.trusted_pubkeys[client.key] = pubkey
 
-    def _signer_of_relayed_intercom(self, ciphertext: bytes,
-                                    signature: str) -> Optional[Client]:
-        """The client whose pinned key made ``signature``, or None.
+    def _signers_of_relayed_intercom(self, ciphertext: bytes,
+                                     signature: str) -> List[Client]:
+        """The clients whose pinned key made ``signature``.
+
+        Two clients can have one key. An operator can add a satellite a second
+        time, and a client can announce the key of another one in its HELLO.
 
         The rows are read, not ``trusted_pubkeys``: the copy in memory stays
         after a revoke, until a restart.
@@ -2743,10 +2746,8 @@ class HiveMindListenerProtocol:
         except Exception as e:
             raise IntercomPinUnavailable(
                 f"cannot read the INTERCOM pins: {e}") from e
-        for row, pinned in pins:
-            if pinned and _is_signed_by(pinned, ciphertext, signature):
-                return row
-        return None
+        return [row for row, pinned in pins
+                if pinned and _is_signed_by(pinned, ciphertext, signature)]
 
     @staticmethod
     def _refusal_of_relayed_intercom(inner: HiveMessage, signer: Client,
@@ -4437,7 +4438,7 @@ class HiveMindListenerProtocol:
             return False
 
         pload = message.payload
-        relayed_from = None  # the row of the signer, when a relay delivers
+        signers = []  # the clients with the key, when a relay delivers
         if isinstance(pload, dict) and "ciphertext" in pload:
             try:
                 ciphertext = pybase64.b64decode(pload["ciphertext"])
@@ -4448,7 +4449,9 @@ class HiveMindListenerProtocol:
                 # client of this connection, or a client whose message a relay
                 # delivers. Nothing in the frame says which one, because a
                 # relay could write a false name there: the key that verifies
-                # the signature names the originator. Without a known key, or
+                # the signature shows who signed the ciphertext. It does not
+                # show who wrote the message, because a client can sign the
+                # ciphertext of another one again. Without a known key, or
                 # without a signature, fail closed and drop.
                 # A rejection returns True: the frame is consumed here, it is
                 # not relayed to peers nor escalated upstream.
@@ -4466,14 +4469,14 @@ class HiveMindListenerProtocol:
                         if client.key not in self.trusted_pubkeys:
                             self._pin_intercom_key(client, pub)
                     else:
-                        relayed_from = self._signer_of_relayed_intercom(
+                        signers = self._signers_of_relayed_intercom(
                             ciphertext, signature)
-                        if relayed_from is None and not pub:
+                        if not signers and not pub:
                             LOG.warning(f"INTERCOM from {client.peer} has no "
                                         f"pinned/known public key: dropping "
                                         f"unverifiable origin")
                             return True
-                        if relayed_from is None:
+                        if not signers:
                             LOG.error(f"INTERCOM signature verification failed for "
                                       f"{client.peer}: no client of this server "
                                       f"has the key, dropping the message")
@@ -4524,12 +4527,15 @@ class HiveMindListenerProtocol:
         if not self._payload_is_usable(inner, client):
             return True
 
-        if relayed_from is not None:
-            refusal = self._refusal_of_relayed_intercom(inner, relayed_from, client)
-            if refusal:
-                LOG.warning(f"INTERCOM of '{relayed_from.name}' relayed by "
+        # one client that may send the message is enough, because it could
+        # send the message itself. The rights of two clients do not add up.
+        refusals = [self._refusal_of_relayed_intercom(inner, signer, client)
+                    for signer in signers]
+        if refusals and all(refusals):
+            for signer, refusal in zip(signers, refusals):
+                LOG.warning(f"INTERCOM of '{signer.name}' relayed by "
                             f"{client.peer} dropped: {refusal}")
-                return True
+            return True
 
         if inner.msg_type == HiveMessageType.BUS:
             self.handle_bus_message(inner, client)

@@ -131,10 +131,15 @@ def test_the_intercom_is_refused_when_the_pins_are_unreadable(mesh, monkeypatch)
         raise OSError("database down")
 
     monkeypatch.setattr(type(mesh.master.db), "__iter__", fail)
+    errors = []
+    monkeypatch.setattr("hivemind_core.protocol.LOG.error", errors.append)
 
     mesh.send(mesh.known, mesh.envelope(mesh.known))
 
     assert mesh.arrived is None
+    # and not "no client of this server has the key"
+    assert errors == [f"INTERCOM from {mesh.relay.upstream.peer} dropped: "
+                      "cannot read the INTERCOM pins: database down"]
 
 
 def test_a_relay_can_not_name_another_sender(mesh):
@@ -177,7 +182,6 @@ def first_row_with_the_key_of(mesh, satellite):
                 if row.metadata.get("intercom_pubkey") == satellite.identity.public_key)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="HiveMind-core#498")
 def test_an_older_client_of_the_same_satellite_does_not_block_it(new_mesh):
     """The operator added S0 a second time. The first client has no rights."""
     new_mesh.known.connect(new_mesh.master, link=Link(host="ws://m0"),
@@ -192,7 +196,6 @@ def test_an_older_client_of_the_same_satellite_does_not_block_it(new_mesh):
     assert mesh.arrived is not None
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="HiveMind-core#498")
 def test_a_client_that_announces_the_key_of_a_satellite_does_not_block_it(new_mesh):
     """S2 has no rights. It says in its first HELLO that the key of S0 is its own."""
     other = new_mesh.topology.add_satellite("S2", new_mesh.master, link=Link())
@@ -205,6 +208,22 @@ def test_a_client_that_announces_the_key_of_a_satellite_does_not_block_it(new_me
     mesh.send(mesh.known, mesh.envelope(mesh.known))
 
     assert mesh.arrived is not None
+
+
+def test_the_rights_of_two_clients_with_one_key_do_not_add_up(new_mesh):
+    """One may send the type. The other one is an administrator, as the relay is."""
+    new_mesh.known.connect(new_mesh.master, link=Link(host="ws://m0"),
+                           allowed_types=[])
+    new_mesh.known.disconnect()
+    new_mesh.master.update_satellite(new_mesh.known.identity.access_key,
+                                     is_admin=True)
+    new_mesh.known.identity.access_key = None  # the next connect adds a client
+    mesh = new_mesh.start()
+    make_admin(mesh, mesh.relay.upstream)
+
+    mesh.send(mesh.known, mesh.envelope(mesh.known))
+
+    assert mesh.arrived is None
 
 
 @pytest.mark.parametrize("sender_is_admin", [True, False])
