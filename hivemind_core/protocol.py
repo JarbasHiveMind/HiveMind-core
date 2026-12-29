@@ -2734,8 +2734,8 @@ class HiveMindListenerProtocol:
         Two clients can have one key. An operator can add a satellite a second
         time, and a client can announce the key of another one in its HELLO.
 
-        The rows are read, not ``trusted_pubkeys``: the copy in memory stays
-        after a revoke, until a restart.
+        The rows are read, not ``trusted_pubkeys``: the copy in memory can
+        stay after a revoke.
 
         Raises IntercomPinUnavailable when the rows cannot be read.
         """
@@ -4447,8 +4447,8 @@ class HiveMindListenerProtocol:
                 # HIVEMIND-CRYPTO-1 §4 - the origin signature MUST verify
                 # against a pinned public key of the originator. That is the
                 # client of this connection, or a client whose message a relay
-                # delivers. Nothing in the frame says which one, because a
-                # relay could write a false name there: the key that verifies
+                # delivers. No name in the frame can be trusted, because a
+                # relay could write a false one: the key that verifies
                 # the signature shows who signed the ciphertext. It does not
                 # show who wrote the message, because a client can sign the
                 # ciphertext of another one again. Without a known key, or
