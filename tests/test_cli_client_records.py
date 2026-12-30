@@ -12,11 +12,6 @@ from hivemind_core.scripts import hmcore_cmds
 ERASE = "\x1b[2J\x1b[H"
 
 
-def xfail(issue):
-    return pytest.mark.xfail(strict=True, raises=AssertionError,
-                             reason=f"HiveMind-core#{issue}")
-
-
 def add_records(*records):
     with ClientDatabase() as db:
         for record in records:
@@ -35,7 +30,7 @@ def can_connect(api_key):
 
 
 @pytest.mark.parametrize("command", ["list-clients", "export-clients"])
-@pytest.mark.parametrize("client_id", [1, pytest.param(-1, marks=xfail(507))])
+@pytest.mark.parametrize("client_id", [1, -1])
 def test_each_client_that_can_connect_is_shown(command, client_id):
     add_records({"client_id": client_id, "api_key": "tablet-key"})
     assert can_connect("tablet-key")
@@ -43,7 +38,6 @@ def test_each_client_that_can_connect_is_shown(command, client_id):
     assert "tablet-key" in run(command).output
 
 
-@xfail(507)
 def test_the_prompt_offers_a_client_with_a_negative_id():
     add_records({"client_id": -1, "api_key": "tablet-key"},
                 {"client_id": 2, "api_key": "tv-key"})
@@ -55,7 +49,7 @@ def test_the_prompt_offers_a_client_with_a_negative_id():
     assert can_connect("tv-key")
 
 
-@pytest.mark.parametrize("other_key", ["other-key", pytest.param("1", marks=xfail(508))])
+@pytest.mark.parametrize("other_key", ["other-key", "1"])
 def test_an_id_selects_the_client_with_that_id(other_key):
     add_records({"client_id": 1, "api_key": "tablet-key"},
                 {"client_id": 2, "api_key": other_key})
@@ -77,7 +71,6 @@ def test_an_access_key_that_is_no_id_selects_its_client(key):
     assert can_connect("tv-key")
 
 
-@xfail(508)
 def test_deleting_each_listed_id_leaves_no_client():
     # each record has the ID of another one as its access key
     add_records({"client_id": 1, "api_key": "tablet-key"},
@@ -90,7 +83,6 @@ def test_deleting_each_listed_id_leaves_no_client():
         assert {client.api_key for client in db} == {"revoked"}
 
 
-@xfail(511)
 @pytest.mark.parametrize("field", ["name", "password", "api_key"])
 @pytest.mark.parametrize("command", [["list-clients"], ["delete-client", "1", "--yes"]])
 def test_no_control_code_of_a_record_reaches_the_terminal(command, field):
@@ -105,7 +97,6 @@ def test_no_control_code_of_a_record_reaches_the_terminal(command, field):
 
 # the test runs each command twice: most of them print another line when there
 # is nothing left to change
-@xfail(511)
 @pytest.mark.parametrize("command", [
     ["rename-client", "1", "--name", "hall"],
     ["reset-noise-pin", "1"],
@@ -132,7 +123,6 @@ def test_each_command_escapes_the_name(command):
     assert r"\x1b[2J\x1b[Htv" in output
 
 
-@xfail(511)
 def test_the_prompts_escape_the_name():
     add_records({"client_id": 1, "api_key": "tv-key", "name": f"{ERASE}tv"},
                 {"client_id": 2, "api_key": "tablet-key"})
@@ -145,7 +135,6 @@ def test_the_prompts_escape_the_name():
     assert can_connect("tv-key")
 
 
-@xfail(511)
 def test_set_metadata_escapes_the_metadata():
     add_records({"client_id": 1, "api_key": "tv-key",
                  "metadata": {"note": "\x9b2J\u202e"}})
@@ -155,7 +144,6 @@ def test_set_metadata_escapes_the_metadata():
     assert r'"note": "\x9b2J\u202e"' in output
 
 
-@xfail(511)
 @pytest.mark.parametrize("name", ["[/red]", "[red]tv[/red]", ":tv:"])
 def test_the_table_shows_the_markup_of_a_name_as_text(name):
     add_records({"client_id": 1, "api_key": "tv-key", "name": name})

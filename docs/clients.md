@@ -93,6 +93,8 @@ $ hivemind-core list-clients
 
 The table cuts long values to the terminal width. `export-clients --path clients.csv` writes the full values to a CSV file.
 
+A name, an access key or a password can contain control characters. The commands show them as escape codes, for example `\x1b`. Only `export-clients` writes them unchanged. If you did not add that client, another person has write access to the client database. To select a client with such an access key, use its ID.
+
 ### Change permissions
 
 ```text
@@ -137,7 +139,7 @@ The same occurs when the access key of a client changes in the database, for exa
 
 ## Reference
 
-Each command that takes `NODE_ID` also accepts the access key. Without `NODE_ID`, the command asks for the client. Run `hivemind-core <command> --help` for the options of a command.
+Each command that takes `NODE_ID` also accepts the access key. When a value is the ID of one client and the access key of another client, the command selects the client with that ID. Put `--` before a value that starts with `-`, for example `hivemind-core delete-client --yes -- -1`. Without `NODE_ID`, the command asks for the client. Run `hivemind-core <command> --help` for the options of a command.
 
 | Command | Effect |
 | :--- | :--- |
