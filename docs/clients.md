@@ -93,7 +93,9 @@ $ hivemind-core list-clients
 
 The table cuts long values to the terminal width. `export-clients --path clients.csv` writes the full values to a CSV file.
 
-A name, an access key or a password can contain control characters. The commands show them as escape codes, for example `\x1b`. Only `export-clients` writes them unchanged. If you did not add that client, another person has write access to the client database. To select a client with such an access key, use its ID.
+The name, the access key or the password of a client can contain control characters. These are invisible characters that can clear or change the text in your terminal. The commands show them as codes, for example `\u001b`. `export-clients` writes them unchanged, so do not print its output in a terminal. A command does not accept such a code as an access key. Use the ID of the client.
+
+If the list shows a client that nobody you trust added, another person can possibly write to the client database. [Remove the client](#remove-a-client), and then find out who has access to the database. [Database](configuration.md#database) tells where it is.
 
 ### Change permissions
 
@@ -131,7 +133,7 @@ Access Key: 0123456789abcdef0123456789abcdef
 Password: correct-horse-battery-staple-91
 ```
 
-Without `--yes`, the command asks for confirmation. When more than one id has the same access key, the command revokes all of them and prints the other ids. If the database refuses a write, the command stops with an error. Repeat the same command to revoke the ids that remain.
+The ID stays in the list with the access key `revoked`, and no client can connect with it. Without `--yes`, the command asks for confirmation. When more than one id has the same access key, the command revokes all of them and prints the other ids. If the database refuses a write, the command stops with an error. Repeat the same command to revoke the ids that remain.
 
 A connected client loses its connection too, with close code 1008 and the reason `invalid api key`. This occurs at its next message. The server also checks all connected clients every `revoke_check_interval` seconds (default `30`), so an idle client loses its connection on every transport. The server can use a client row for 5 seconds before it reads it again for a message.
 
@@ -139,7 +141,11 @@ The same occurs when the access key of a client changes in the database, for exa
 
 ## Reference
 
-Each command that takes `NODE_ID` also accepts the access key. When a value is the ID of one client and the access key of another client, the command selects the client with that ID. Put `--` before a value that starts with `-`, for example `hivemind-core delete-client --yes -- -1`. Without `NODE_ID`, the command asks for the client. Run `hivemind-core <command> --help` for the options of a command.
+`NODE_ID` is the value in the `ID` column of `list-clients`. Each command that takes `NODE_ID` also accepts the full access key. If one client has the ID `1` and another client has the access key `1`, the value `1` selects the client with the ID `1`. Without `NODE_ID`, the command shows the clients and asks for an ID.
+
+If a value starts with `-`, put `--` before it, and put all options before `--`. This command removes the client with the ID `-1`: `hivemind-core delete-client --yes -- -1`.
+
+Run `hivemind-core <command> --help` for the options of a command.
 
 | Command | Effect |
 | :--- | :--- |
@@ -160,7 +166,7 @@ Each command that takes `NODE_ID` also accepts the access key. When a value is t
 | `reset-noise-pin NODE_ID` | forget the pinned Noise static key of a client |
 | `derive-psk --password P --node-id ID` | print the Noise pre-shared key for a device that cannot run argon2id |
 | `migrate-db --from MODULE --to MODULE [--replace]` | copy all clients to another database backend; the source stays as it is. A client that the target already holds keeps the values of the target, and the command prints the names of the fields that differ. The command stops and writes nothing when the target holds another access key under the same id, or the same access key under another id. With `--replace`, the values of the source replace the values of the target, and the target keeps each access key under one id only |
-| `policy list`, `policy test KEY TYPE` | show the policy chain, or test one message type for one client |
+| `policy list`, `policy test ACCESS_KEY TYPE` | show the policy chain, or test one message type for one client |
 | `print-config` | print the configuration |
 | `listen` | start the server |
 

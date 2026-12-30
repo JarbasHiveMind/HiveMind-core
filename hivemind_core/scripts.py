@@ -39,8 +39,9 @@ def printable(text: object) -> str:
     """Escape what a terminal would obey instead of show, line ends included.
 
     A person who can write to the client store chooses the text of a record.
+    The escape codes are those of JSON, so JSON text stays valid.
     """
-    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode()
+    return "".join(c if c.isprintable() else json.dumps(c)[1:-1]
                    for c in str(text))
 
 
@@ -100,6 +101,13 @@ def resolve_client(db: ClientDatabase, node_id) -> Optional[Client]:
             return client
     for client in clients:
         if client.api_key == wanted:
+            return client
+    try:
+        numeric = int(wanted)  # another form of an id, such as 01
+    except ValueError:
+        return None
+    for client in clients:
+        if client.client_id == numeric:
             return client
     return None
 
