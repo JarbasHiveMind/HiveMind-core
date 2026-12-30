@@ -12,6 +12,7 @@ import json
 from rich.console import Console
 from rich.prompt import Prompt
 from rich.table import Table
+from rich.text import Text
 
 from hivemind_plugin_manager.database import Client
 
@@ -34,6 +35,16 @@ def parse_client_metadata(metadata):
     return parsed
 
 
+def printable(text: object) -> str:
+    """Escape what a terminal would obey instead of show, line ends included.
+
+    A person who can write to the client store chooses the text of a record.
+    The escape codes are those of JSON, so JSON text stays valid.
+    """
+    return "".join(c if c.isprintable() else json.dumps(c)[1:-1]
+                   for c in str(text))
+
+
 def prompt_node_id(db: ClientDatabase) -> str:
     """Ask the operator to pick a client id, listing the known clients.
 
@@ -46,13 +57,12 @@ def prompt_node_id(db: ClientDatabase) -> str:
     table.add_column("Allowed Msg Types", style="yellow")
     _choices = []
     for client in db:
-        if client.client_id != -1:
-            table.add_row(
-                str(client.client_id),
-                client.name,
-                str(client.allowed_types),
-            )
-            _choices.append(str(client.client_id))
+        table.add_row(
+            str(client.client_id),
+            Text(printable(client.name)),  # a plain str is read as markup
+            Text(printable(client.allowed_types)),
+        )
+        _choices.append(str(client.client_id))
 
     if not _choices:
         print("No clients found!")
@@ -81,18 +91,22 @@ def resolve_client(db: ClientDatabase, node_id) -> Optional[Client]:
     """
     if node_id is None:
         node_id = prompt_node_id(db)
-    # An access key is accepted as well as a numeric id: error messages the
-    # node logs identify a client by its access key, and an operator following
-    # such a message verbatim would otherwise get "not a valid integer".
+    # An access key is accepted as well as an id: error messages the node logs
+    # identify a client by its access key. The id goes first, because a client
+    # can have the id of another client as its access key.
     wanted = str(node_id)
-    for client in db:
+    clients = list(db)
+    for client in clients:
+        if str(client.client_id) == wanted:
+            return client
+    for client in clients:
         if client.api_key == wanted:
             return client
     try:
-        numeric = int(wanted)
-    except (TypeError, ValueError):
+        numeric = int(wanted)  # another form of an id, such as 01
+    except ValueError:
         return None
-    for client in db:
+    for client in clients:
         if client.client_id == numeric:
             return client
     return None
@@ -268,7 +282,7 @@ def add_client(name, access_key, password, admin, metadata, allow_weak_password,
             if existing is not None:
                 raise click.ClickException(
                     f"A client already exists for access key '{requested_access_key}' "
-                    f"(Node ID: {existing.client_id}, Friendly Name: {existing.name}).\n"
+                    f"(Node ID: {existing.client_id}, Friendly Name: {printable(existing.name)}).\n"
                     "add-client would overwrite its admin status and password. "
                     "Use rename-client / allow-* / blacklist-* / delete-client to "
                     "modify the existing client instead."
@@ -333,7 +347,7 @@ def rename_client(node_id, name):
         old_name = client.name
         client.name = name
         save(db, db.update_item(client))
-        print(f"Renamed '{old_name}' to '{name}'")
+        print(f"Renamed '{printable(old_name)}' to '{name}'")
 
 
 @hmcore_cmds.command(
@@ -365,12 +379,12 @@ def reset_noise_pin(node_id):
             return
         metadata = client.metadata or {}
         if not metadata.get("noise_pubkey"):
-            print(f"{client.name} has no pinned Noise key — nothing to reset")
+            print(f"{printable(client.name)} has no pinned Noise key — nothing to reset")
             return
         metadata.pop("noise_pubkey")
         client.metadata = metadata
         save(db, db.update_item(client))
-        print(f"Forgot the pinned Noise key for {client.name}. "
+        print(f"Forgot the pinned Noise key for {printable(client.name)}. "
               "Its next connection will pin the key it presents.")
 
 
@@ -383,11 +397,11 @@ def make_admin(node_id):
             print("Invalid Node ID!")
             return
         if client.is_admin:
-            print(f"{client.name} is already an administrator!")
+            print(f"{printable(client.name)} is already an administrator!")
             return
         client.is_admin = True
         save(db, db.update_item(client))
-        print(f"Gave administrator powers to {client.name}")
+        print(f"Gave administrator powers to {printable(client.name)}")
 
 
 @hmcore_cmds.command(help="Revoke administrator powers from a client in the database.", name="revoke-admin")
@@ -399,11 +413,11 @@ def revoke_admin(node_id):
             print("Invalid Node ID!")
             return
         if not client.is_admin:
-            print(f"{client.name} is not an administrator")
+            print(f"{printable(client.name)} is not an administrator")
             return
         client.is_admin = False
         save(db, db.update_item(client))
-        print(f"Revoked administrator powers for {client.name}")
+        print(f"Revoked administrator powers for {printable(client.name)}")
 
 
 @hmcore_cmds.command(help="Remove credentials for a client.", name="delete-client")
@@ -427,7 +441,7 @@ def delete_client(node_id, yes):
             print(f"Client {client.client_id} is already revoked.")
             return
         if not yes and not click.confirm(
-                f"Delete client '{client.name}' (id {client.client_id})? "
+                f"Delete client '{printable(client.name)}' (id {client.client_id})? "
                 "This permanently revokes its credentials."):
             print("Aborted.")
             return
@@ -438,9 +452,9 @@ def delete_client(node_id, yes):
         print("Node ID:", client.client_id)
         if others:
             print("Also revoked, with the same access key:", others)
-        print("Friendly Name:", client.name)
-        print("Access Key:", client.api_key)
-        print("Password:", client.password)
+        print("Friendly Name:", printable(client.name))
+        print("Access Key:", printable(client.api_key))
+        print("Password:", printable(client.password))
 
 
 @hmcore_cmds.command(help="List all clients and their credentials.", name="list-clients")
@@ -454,13 +468,13 @@ def list_clients():
 
     with ClientDatabase() as db:
         for x in db:
-            if x["client_id"] != -1:
-                table.add_row(
-                    str(x["client_id"]),
-                    x["name"],
-                    x["api_key"],
-                    x["password"],
-                )
+            table.add_row(
+                str(x["client_id"]),
+                # a plain str is read as markup
+                Text(printable(x["name"])),
+                Text(printable(x["api_key"])),
+                Text(printable(x["password"] or "")),
+            )
 
     console.print(table)
 
@@ -476,8 +490,7 @@ def export_clients(path):
     CSV = "client_id,name,is_admin,access_key,password"
     with ClientDatabase() as db:
         for x in db:
-            if x["client_id"] != -1:
-                CSV += f"\n{x['client_id']},{x['name']},{x['is_admin']},{x['api_key']},{x['password']}"
+            CSV += f"\n{x['client_id']},{x['name']},{x['is_admin']},{x['api_key']},{x['password']}"
     if path:
         with open(path, "w") as f:
             f.write(CSV)
@@ -519,7 +532,7 @@ def allow_msg(args):
         for t in new:
             client.allowed_types.append(t)
         save(db, db.update_item(client))
-        name = client.name
+        name = printable(client.name)
         for t in new:
             print(f"Allowed '{t}' for {name}")
         for t in dict.fromkeys(types):
@@ -537,13 +550,13 @@ def blacklist_msg(msg_type, node_id):
             print("Invalid Node ID!")
             return
         if msg_type not in client.allowed_types:
-            print(f"Client '{client.name}' message already blacklisted: '{msg_type}'")
+            print(f"Client '{printable(client.name)}' message already blacklisted: '{msg_type}'")
             return
         # remove every copy: a row written before repeats were refused can
         # hold the type twice (HIVEMIND-POLICY-1 §4, a revocation takes effect)
         client.allowed_types = [t for t in client.allowed_types if t != msg_type]
         save(db, db.update_item(client))
-        print(f"Blacklisted '{msg_type}' for {client.name}")
+        print(f"Blacklisted '{msg_type}' for {printable(client.name)}")
 
 
 # HiveMessage type an operator can toggle -> the Client field holding it
@@ -563,18 +576,18 @@ def toggle_capability(label: str, node_id, allow: bool) -> None:
             return
         if allow:
             if getattr(client, attr):
-                print(f"Client {client.name} already allowed to send '{label}' messages")
+                print(f"Client {printable(client.name)} already allowed to send '{label}' messages")
                 exit()
             setattr(client, attr, True)
             save(db, db.update_item(client))
-            print(f"Allowed '{label}' messages for {client.name}")
+            print(f"Allowed '{label}' messages for {printable(client.name)}")
         else:
             if not getattr(client, attr):
-                print(f"Client '{client.name}' '{label}' messages already blacklisted")
+                print(f"Client '{printable(client.name)}' '{label}' messages already blacklisted")
                 return
             setattr(client, attr, False)
             save(db, db.update_item(client))
-            print(f"Blacklisted '{label}' messages for {client.name}")
+            print(f"Blacklisted '{label}' messages for {printable(client.name)}")
 
 
 @hmcore_cmds.command(help="allow 'BROADCAST' messages to be sent from a client", name="allow-broadcast")
@@ -591,13 +604,13 @@ def allow_broadcast(node_id):
             print("Invalid Node ID!")
             return
         if client.can_broadcast:
-            print(f"Client {client.name} already allowed to send 'BROADCAST' messages")
+            print(f"Client {printable(client.name)} already allowed to send 'BROADCAST' messages")
             exit()
         client.can_broadcast = True
         save(db, db.update_item(client))
-        print(f"Allowed 'BROADCAST' messages for {client.name}")
+        print(f"Allowed 'BROADCAST' messages for {printable(client.name)}")
         if not client.is_admin:
-            print(f"NOTE: {client.name} is not an admin, so it still can not broadcast")
+            print(f"NOTE: {printable(client.name)} is not an admin, so it still can not broadcast")
 
 
 @hmcore_cmds.command(help="blacklist 'BROADCAST' messages from being sent by a client", name="blacklist-broadcast")
@@ -611,9 +624,9 @@ def blacklist_broadcast(node_id):
         if client.can_broadcast:
             client.can_broadcast = False
             save(db, db.update_item(client))
-            print(f"Blacklisted 'BROADCAST' messages for {client.name}")
+            print(f"Blacklisted 'BROADCAST' messages for {printable(client.name)}")
             return
-        print(f"Client '{client.name}' 'BROADCAST' messages already blacklisted")
+        print(f"Client '{printable(client.name)}' 'BROADCAST' messages already blacklisted")
 
 
 @hmcore_cmds.command(help="Allow 'ESCALATE' messages to be sent from a client.", name="allow-escalate")
@@ -659,14 +672,14 @@ def _toggle_metadata_blacklist(metadata_key: str, value: str,
         bl = list(client.metadata.get(metadata_key) or [])
         if add:
             if value in bl:
-                print(f"Client {client.name} already has '{value}' "
+                print(f"Client {printable(client.name)} already has '{value}' "
                       f"in {metadata_key}")
                 return
             bl.append(value)
         else:
             if value not in bl:
                 print(f"'{value}' is not in {metadata_key} for "
-                      f"client {client.name}")
+                      f"client {printable(client.name)}")
                 return
             bl.remove(value)
         new_meta = dict(client.metadata)
@@ -674,7 +687,7 @@ def _toggle_metadata_blacklist(metadata_key: str, value: str,
         client.metadata = new_meta
         save(db, db.update_item(client))
         verb = "Blacklisted" if add else "Unblacklisted"
-        print(f"{verb} '{value}' for {client.name}")
+        print(f"{verb} '{value}' for {printable(client.name)}")
 
 
 @hmcore_cmds.command(help="Blacklist a skill for a client. OVOS-policy: requires "
@@ -750,8 +763,8 @@ def set_metadata(node_id, metadata, key, value, unset):
             new_meta.pop(unset, None)
         client.metadata = new_meta
         save(db, db.update_item(client))
-        print(f"Updated metadata for {client.name}:",
-              json.dumps(client.metadata, sort_keys=True, ensure_ascii=False))
+        print(f"Updated metadata for {printable(client.name)}:",
+              printable(json.dumps(client.metadata, sort_keys=True, ensure_ascii=False)))
 
 
 @hmcore_cmds.command(
