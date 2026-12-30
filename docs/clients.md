@@ -93,9 +93,9 @@ $ hivemind-core list-clients
 
 The table cuts long values to the terminal width. `export-clients --path clients.csv` writes the full values to a CSV file.
 
-The name, the access key or the password of a client can contain control characters. These are invisible characters that can clear or change the text in your terminal. The commands show them as codes, for example `\u001b`. `export-clients` writes them unchanged, so do not print its output in a terminal. A command does not accept such a code as an access key. Use the ID of the client.
+The name, the access key or the password of a client can contain control characters, which can clear or change the text in your terminal. The commands show the control characters of a stored client as codes, for example `\n` or `\u001b`. A command does not accept such a code as an access key. Use the ID of the client. `export-clients` writes the characters unchanged, so always use `--path`. Without it, the command prints to the terminal.
 
-If the list shows a client that nobody you trust added, another person can possibly write to the client database. [Remove the client](#remove-a-client), and then find out who has access to the database. [Database](configuration.md#database) tells where it is.
+If the list shows a client that you do not know, another person can possibly read and write the client database. [Remove the client](#remove-a-client). Then find out who has access to the database, and replace the credentials of your other clients. [Files](install-and-run.md#files) gives the path of the database.
 
 ### Change permissions
 
@@ -133,7 +133,7 @@ Access Key: 0123456789abcdef0123456789abcdef
 Password: correct-horse-battery-staple-91
 ```
 
-The ID stays in the list with the access key `revoked`, and no client can connect with it. Without `--yes`, the command asks for confirmation. When more than one id has the same access key, the command revokes all of them and prints the other ids. If the database refuses a write, the command stops with an error. Repeat the same command to revoke the ids that remain.
+The ID stays in the list with the access key `revoked`, and no client can connect with it. The name and the password are erased. Without `--yes`, the command asks for confirmation. When more than one id has the same access key, the command revokes all of them and prints the other ids. If the database refuses a write, the command stops with an error. Repeat the same command to revoke the ids that remain.
 
 A connected client loses its connection too, with close code 1008 and the reason `invalid api key`. This occurs at its next message. The server also checks all connected clients every `revoke_check_interval` seconds (default `30`), so an idle client loses its connection on every transport. The server can use a client row for 5 seconds before it reads it again for a message.
 
@@ -141,9 +141,9 @@ The same occurs when the access key of a client changes in the database, for exa
 
 ## Reference
 
-`NODE_ID` is the value in the `ID` column of `list-clients`. Each command that takes `NODE_ID` also accepts the full access key. If one client has the ID `1` and another client has the access key `1`, the value `1` selects the client with the ID `1`. Without `NODE_ID`, the command shows the clients and asks for an ID.
+`NODE_ID` is the value in the `ID` column of `list-clients`. Each command that takes `NODE_ID` also accepts the full access key. `policy test` accepts only the access key. If one client has the ID `1` and another client has the access key `1`, the value `1` selects the client with the ID `1`. Without `NODE_ID`, the command shows the clients and asks for an ID.
 
-If a value starts with `-`, put `--` before it, and put all options before `--`. This command removes the client with the ID `-1`: `hivemind-core delete-client --yes -- -1`.
+If a `NODE_ID` starts with `-`, put `--` before it, and put all options before `--`. This command removes the client with the ID `-1`: `hivemind-core delete-client --yes -- -1`.
 
 Run `hivemind-core <command> --help` for the options of a command.
 
