@@ -3956,6 +3956,20 @@ class HiveMindListenerProtocol:
         metadata = message.metadata or {}
         originator_peer = metadata.get("originator_peer", "")
         query_id = metadata.get("query_id", "")
+        # A client-supplied ``responder_peer`` is a claim, not proof. A node
+        # sets ``responder_peer`` to itself only on an answer it produces
+        # (HIVEMIND-MSG-1 §5.2), so an answer arriving on a client connection
+        # must never leave carrying this node's own key: the sender may be a
+        # nested server relaying a deeper node, whose name is legitimate, but
+        # it cannot be this node. Drop it rather than rewrite it, so a relay
+        # is never credited with an answer it did not produce.
+        own_key = getattr(getattr(self, "identity", None), "public_key", None)
+        if client is not None and own_key and metadata.get("responder_peer") == own_key:
+            LOG.warning(
+                "dropping %s response from %s claiming responder_peer=%s "
+                "(HIVEMIND-MSG-1 §5.2): an answer from a client is not this "
+                "node's own" % (message.msg_type, sender, own_key))
+            return
         # Participation binding (MSG-1 §5.2): route an answer only to the
         # SERVER-OBSERVED connection the matching request arrived on. Both the
         # client-supplied ``originator_peer`` and the client-supplied route may

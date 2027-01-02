@@ -1,5 +1,4 @@
 """A client answers a CASCADE in the name of hivemind-core."""
-import pytest
 from hivemind_bus_client.message import HiveMessage, HiveMessageType
 from hivescope import Link, TopologyBuilder
 from ovos_bus_client.message import Message
@@ -34,6 +33,5 @@ def test_an_answer_with_another_name_reaches_the_asker():
     assert _answer_as("other-node") == ["other-node"]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="HiveMind-core#505")
 def test_a_client_cannot_answer_in_the_name_of_the_server():
     assert "server" not in _answer_as("server")
